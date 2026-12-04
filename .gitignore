@@ -1,0 +1,5 @@
+scripts/logs/
+scripts/_week*.json
+scripts/_jobs_pool_*.json
+__pycache__/
+*.pyc

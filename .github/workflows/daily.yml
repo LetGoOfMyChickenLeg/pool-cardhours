@@ -1,0 +1,62 @@
+name: daily-refresh
+
+on:
+  schedule:
+    # GitHub Actions 的 cron 按 UTC 解释：UTC 19:00 = 北京时间次日 03:00（UTC+8）
+    - cron: "0 19 * * *"
+  push:
+    branches: [main]
+    paths:
+      - "scripts/**"
+      - "pool_datebase/**"
+      - ".github/workflows/daily.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    # 机器人自己提交后回推 main 会再次触发 push，这里排除，避免多跑一轮
+    if: github.event_name != 'push' || github.actor != 'github-actions[bot]'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Require PAGE_PASSWORD secret
+        env:
+          PH_PAGE_PASSWORD: ${{ secrets.PAGE_PASSWORD }}
+        run: |
+          if [ -z "$PH_PAGE_PASSWORD" ]; then
+            echo "::error::未配置 PAGE_PASSWORD secret，拒绝生成明文页面"
+            exit 1
+          fi
+
+      - name: Refresh data and pages
+        env:
+          PH_PAGE_PASSWORD: ${{ secrets.PAGE_PASSWORD }}
+        run: python scripts/refresh_daily.py
+
+      - name: Publish entry page
+        run: cp pool_cardhours.html index.html
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "no changes"
+          else
+            git commit -m "chore: daily refresh $(date -u +%F)"
+            git push
+          fi

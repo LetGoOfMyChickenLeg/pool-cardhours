@@ -1,0 +1,217 @@
+"""按天分文件的本地数据库。
+
+目录：<DB_DIR>/pool_days/<YYYY-MM-DD>.json 与 <DB_DIR>/job_days/<YYYY-MM-DD>.json
+每次刷新只覆盖最近几天，历史文件不动，因此可长期累积。
+"""
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import config
+
+POOL_DIR = config.DB_DIR / "pool_days"
+JOB_DIR = config.DB_DIR / "job_days"
+NH = len(config.HOURS)
+BJ = timezone(timedelta(hours=8))
+
+
+def ensure():
+    POOL_DIR.mkdir(parents=True, exist_ok=True)
+    JOB_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _scan(folder):
+    if not folder.exists():
+        return []
+    return sorted(p.stem for p in folder.glob("*.json") if len(p.stem) == 10)
+
+
+def pool_days():
+    return _scan(POOL_DIR)
+
+
+def job_days():
+    return _scan(JOB_DIR)
+
+
+def common_days():
+    return sorted(set(pool_days()) & set(job_days()))
+
+
+def refresh_days():
+    """从库内最后一天补到今天（含）；库为空时退回最近 REFRESH_DAYS 天。"""
+    days = common_days()
+    today = datetime.now(BJ).date()
+    if days:
+        last = datetime.strptime(days[-1], "%Y-%m-%d").date()
+        if last > today:
+            last = today
+    else:
+        last = today - timedelta(days=config.REFRESH_DAYS - 1)
+    n = (today - last).days + 1
+    n = max(1, min(n, config.MAX_BACKFILL_DAYS))
+    return [(today - timedelta(days=i)).isoformat() for i in range(n - 1, -1, -1)]
+
+
+def _atomic_write(path, obj):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    tmp.replace(path)
+
+
+def mask_ip(ip):
+    """主机号转两位十六进制并在末位前插入 *，幂等，如 172.16.0.255 → 172.16.0.f*f。"""
+    parts = str(ip).split(".")
+    if len(parts) == 4 and parts[3].isdigit():
+        h = format(int(parts[3]), "x")
+        if len(h) == 1:
+            h = "0" + h
+        parts[3] = h[:-1] + "*" + h[-1]
+    return ".".join(parts)
+
+
+def save_pool_day(day, pools):
+    ensure()
+    safe = {}
+    for pname, p in pools.items():
+        safe[pname] = dict(p, machines=[dict(m, ip=mask_ip(m["ip"]))
+                                        for m in p.get("machines", [])])
+    _atomic_write(POOL_DIR / (day + ".json"),
+                  {"day": day, "hours": config.HOURS, "pools": safe})
+
+
+def save_job_day(day, jobs, pod_total):
+    ensure()
+    _atomic_write(JOB_DIR / (day + ".json"),
+                  {"day": day, "hours": config.HOURS, "jobs": jobs,
+                   "pod_total": round(pod_total, 1)})
+
+
+def meta():
+    return {
+        "path": str(config.DB_DIR),
+        "days": common_days(),
+        "hours": config.HOURS,
+        "pools": config.POOLS,
+        "pool_days": len(pool_days()),
+        "job_days": len(job_days()),
+    }
+
+
+def _sparse(arr):
+    out = []
+    for i, v in enumerate(arr):
+        if v:
+            out.append(i)
+            out.append(v)
+    return out
+
+
+def load_merged(limit_days=None):
+    days = common_days()
+    if not days:
+        raise SystemExit("数据库为空：%s" % config.DB_DIR)
+    if limit_days:
+        days = days[-limit_days:]
+    nb = NH * len(days)
+
+    merged_pools = {}
+    for day in days:
+        obj = json.loads((POOL_DIR / (day + ".json")).read_text(encoding="utf-8"))
+        day_pools = obj.get("pools", {})
+        for pname in set(list(merged_pools) + list(day_pools)):
+            dst = merged_pools.setdefault(pname, {"frames": [], "machines": {}})
+            src = day_pools.get(pname)
+            if src is None:
+                dst["frames"] += [0] * NH
+                for mm in dst["machines"].values():
+                    mm["h"] += [0.0] * NH
+                continue
+            frames = (src.get("frames") or [])[:NH]
+            dst["frames"] += frames + [0] * (NH - len(frames))
+            present = {}
+            for m in src.get("machines", []):
+                present[m["ip"]] = m
+                mm = dst["machines"].setdefault(m["ip"], {"ip": m["ip"], "cards": 0, "h": []})
+                mm["cards"] = max(mm["cards"], int(m.get("cards", 0)))
+                h = (m.get("h") or [])[:NH]
+                mm["h"] += h + [0.0] * (NH - len(h))
+            for ip, mm in dst["machines"].items():
+                if ip not in present:
+                    mm["h"] += [0.0] * NH
+
+    pools_out = {}
+    for pname, p in merged_pools.items():
+        pools_out[pname] = {
+            "frames": p["frames"],
+            "machines": sorted(
+                [{"ip": ip, "cards": mm["cards"], "h": [round(v, 2) for v in mm["h"]]}
+                 for ip, mm in p["machines"].items()],
+                key=lambda x: tuple(x["ip"].split(".")),
+            ),
+        }
+
+    job_map = {}
+    pod_total = 0.0
+    for di, day in enumerate(days):
+        obj = json.loads((JOB_DIR / (day + ".json")).read_text(encoding="utf-8"))
+        pod_total += float(obj.get("pod_total") or 0)
+        off = di * NH
+        for j in obj.get("jobs", []):
+            rec = job_map.setdefault(j["j"], {"j": j["j"], "repo": j.get("repo", "unknown"),
+                                               "p": {}, "pods": 0, "pd": [0] * nb})
+            rec["pods"] += int(j.get("pods") or 0)
+            if "pd" not in j:
+                # 旧格式日文件没有小时桶，记下来事后按卡时比例回填
+                rec["lp"] = rec.get("lp", 0) + int(j.get("pods") or 0)
+            for pname, arr in (j.get("p") or {}).items():
+                dst = rec["p"].setdefault(pname, [0] * nb)
+                for k in range(min(NH, len(arr))):
+                    dst[off + k] += arr[k]
+            pd = j.get("pd") or []
+            for t in range(0, len(pd) - 1, 2):
+                rec["pd"][off + pd[t]] += pd[t + 1]
+
+    for rec in job_map.values():
+        lp = rec.get("lp") or 0
+        if lp <= 0:
+            continue
+        w = [0.0] * nb
+        for arr in rec["p"].values():
+            for k in range(nb):
+                w[k] += arr[k]
+        tw = sum(w)
+        if tw <= 0:
+            rec["pd"][nb // 2] += lp
+            continue
+        shares = [lp * w[k] / tw for k in range(nb)]
+        add = [int(x) for x in shares]
+        rem = lp - sum(add)
+        if rem > 0:
+            order = sorted(range(nb), key=lambda i: shares[i] - add[i], reverse=True)
+            for k in order[:rem]:
+                add[k] += 1
+        for k in range(nb):
+            rec["pd"][k] += add[k]
+
+    rows = []
+    for rec in job_map.values():
+        kept = {}
+        for pname, arr in rec["p"].items():
+            if sum(arr) / 10.0 < 0.5:
+                continue
+            kept[pname] = arr
+        total = sum(sum(a) for a in kept.values()) / 10.0
+        if total < 1.0:
+            continue
+        rows.append({
+            "j": rec["j"], "repo": rec["repo"],
+            "p": {pn: _sparse(a) for pn, a in kept.items()},
+            "total": round(total, 1), "pods": rec["pods"], "pd": _sparse(rec["pd"]),
+            "pt": sorted([[k, round(sum(v) / 10.0, 1)] for k, v in kept.items()], key=lambda x: -x[1]),
+        })
+    rows.sort(key=lambda x: -x["total"])
+
+    pool_data = {"days": days, "hours": config.HOURS, "pools": pools_out}
+    job_data = {"days": days, "hours": config.HOURS, "jobs": rows, "pod_total": round(pod_total, 1)}
+    return pool_data, job_data
