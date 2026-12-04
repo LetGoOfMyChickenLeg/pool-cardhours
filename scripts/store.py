@@ -60,7 +60,7 @@ def _atomic_write(path, obj):
 
 
 def mask_ip(ip):
-    """主机号转两位十六进制并在末位前插入 *，幂等，如 172.16.0.255 → 172.16.0.f*f。"""
+    """主机号转两位十六进制并在末位前插入 *，幂等，如 192.0.2.255 → 192.0.2.f*f。"""
     parts = str(ip).split(".")
     if len(parts) == 4 and parts[3].isdigit():
         h = format(int(parts[3]), "x")
