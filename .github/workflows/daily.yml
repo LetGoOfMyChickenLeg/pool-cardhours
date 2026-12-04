@@ -2,8 +2,9 @@ name: daily-refresh
 
 on:
   schedule:
-    # GitHub Actions 的 cron 按 UTC 解释：UTC 19:00 = 北京时间次日 03:00（UTC+8）
-    - cron: "0 19 * * *"
+    # GitHub Actions 的 cron 按 UTC 解释：UTC 19:17 = 北京时间次日 03:17（UTC+8）
+    # 刻意避开整点：调度器在 :00 附近拥堵，容易延迟甚至丢弃事件
+    - cron: "17 19 * * *"
   push:
     branches: [main]
     paths:

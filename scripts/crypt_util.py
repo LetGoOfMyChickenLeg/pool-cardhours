@@ -146,7 +146,7 @@ LOCK_HTML = """
     <div class="pa-badge"></div>
     <div class="pa-title">访问受保护</div>
     <div class="pa-sub">请输入访问密码查看卡时看板</div>
-    <input id="pa-pw" type="password" placeholder="访问密码" autocomplete="current-password" spellcheck="false">
+    <input id="pa-pw" type="password" placeholder="访问密码" autocomplete="off" spellcheck="false">
     <button type="submit">进入</button>
     <div id="pa-msg"></div>
   </form>
@@ -175,7 +175,6 @@ LOCK_HTML = """
 <script id="pa-enc" type="application/json">__ENC__</script>
 <script>
 (function(){
-  var KEY='pa_pw';
   var enc=JSON.parse(document.getElementById('pa-enc').textContent);
   var lock=document.getElementById('pa-lock');
   var form=document.getElementById('pa-form');
@@ -206,7 +205,6 @@ LOCK_HTML = """
           return crypto.subtle.decrypt({name:'AES-CTR',counter:hexu(enc.ctr),length:128},aesK,ct);
         }).then(function(pt){
           window.__DATA__=JSON.parse(new TextDecoder().decode(pt));
-          sessionStorage.setItem(KEY,p);
           runApp();
         });
       });
@@ -214,8 +212,7 @@ LOCK_HTML = """
   }
   function tryUnlock(p){
     return unlock(p).catch(function(e){
-      sessionStorage.removeItem(KEY);
-      msg.textContent='密码不正确';msg.className='err';throw e;
+      msg.textContent='密码不正确';msg.className='err';input.select();throw e;
     });
   }
   form.addEventListener('submit',function(ev){
@@ -224,16 +221,7 @@ LOCK_HTML = """
     msg.textContent='验证中…';msg.className='';
     tryUnlock(input.value).catch(function(){});
   });
-  window.addEventListener('storage',function(e){
-    if(e.key===KEY&&e.newValue&&!unlocked){tryUnlock(e.newValue).catch(function(){});}
-  });
-  var saved=sessionStorage.getItem(KEY);
-  if(saved){
-    msg.textContent='自动解锁…';msg.className='';
-    tryUnlock(saved).catch(function(){ msg.textContent=''; input.focus(); });
-  }else{
-    setTimeout(function(){input.focus();},50);
-  }
+  setTimeout(function(){input.focus();},50);
 })();
 </script>
 """
