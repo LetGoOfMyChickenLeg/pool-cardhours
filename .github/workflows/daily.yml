@@ -48,9 +48,21 @@ jobs:
           fi
 
       - name: Refresh data and pages
+        id: refresh
         env:
           PH_PAGE_PASSWORD: ${{ secrets.PAGE_PASSWORD }}
         run: python scripts/refresh_daily.py
+
+      - name: Show refresh log on failure
+        if: failure() && steps.refresh.outcome == 'failure'
+        run: |
+          log=$(ls -t scripts/logs/*.log 2>/dev/null | head -n1)
+          if [ -n "$log" ]; then
+            echo "===== $log（最后 200 行）====="
+            tail -n 200 "$log"
+          else
+            echo "未找到日志文件"
+          fi
 
       - name: Publish entry page
         run: cp pool_cardhours.html index.html
