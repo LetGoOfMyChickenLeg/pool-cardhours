@@ -15,6 +15,8 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 concurrency:
   group: daily-refresh
@@ -24,6 +26,9 @@ jobs:
   refresh:
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     # 机器人自己提交后回推 main 会再次触发 push，这里排除，避免多跑一轮
     if: github.event_name != 'push' || github.actor != 'github-actions[bot]'
     steps:
@@ -61,3 +66,19 @@ jobs:
             git commit -m "chore: daily refresh $(date -u +%F)"
             git push
           fi
+
+      # 只把 HTML 发布到 Pages，scripts/ 与 pool_datebase/ 不进入站点
+      - name: Stage site
+        run: |
+          mkdir -p _site
+          cp index.html pool_cardhours_hourly.html pool_jobs_by_pool_day.html .nojekyll _site/
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
