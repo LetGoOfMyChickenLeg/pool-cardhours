@@ -39,12 +39,14 @@ miss_txt = "、".join(miss) if miss else "无"
 
 NOW = datetime.now()
 nowtxt = NOW.strftime("%Y-%m-%d %H:%M")
+TODAY = NOW.strftime("%Y-%m-%d")
 
 # 每天有效采样小时（以 gy-001 的帧数为准，各池基本一致）
 day_eff = [round(sum(min(1.0, DATA["pools"]["gy-001"]["frames"][d * NH + j] / 12.0)
                      for j in range(NH)), 2) for d in range(ND)]
 
 data = {"days": DATA["days"], "hours": DATA["hours"], "nh": NH, "nb": NB, "order": ORDER,
+        "today": TODAY,
         "pools": {p: {"meta": META[p], "frames": DATA["pools"][p]["frames"],
                       "machines": DATA["pools"][p]["machines"]} for p in ORDER}}
 
@@ -219,7 +221,7 @@ function bar(u){
 function scopeLabel(){
   var d = state.date === 'all' ? '全部 ' + DATA.days.length + ' 天' :
     DATA.days[+state.date] + ' ' + WD[new Date(DATA.days[+state.date] + 'T00:00:00').getDay()] +
-    (dayEff(DATA.order[0], +state.date) < hourIdxs().length - 0.05 ? '（进行中）' : '');
+    (DATA.days[+state.date] === DATA.today ? '（进行中）' : '');
   var h = state.hour === 'all' ? '每日 09:00–22:00' : hourLabel(+state.hour);
   return d + ' · ' + h + '（窗口 ' + winHours() + ' h）';
 }
@@ -406,19 +408,29 @@ renderAll();
 """
 
 WD_CN = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
-partial = [i for i, e in enumerate(day_eff) if e < NH - 0.05]
+_ref = DATA["pools"][ORDER[0]]["frames"]
+partial = [i for i, d in enumerate(DATA["days"]) if d == TODAY]
+gaps = [i for i, d in enumerate(DATA["days"])
+        if d != TODAY and any(x == 0 for x in _ref[i * NH:(i + 1) * NH])]
+
+
+def _flag(i):
+    if i in partial:
+        return "（进行中）"
+    if i in gaps:
+        return "（采样不全）"
+    return ""
+
+
 dateopts = "".join(
-    '<option value="%d">%s %s%s</option>' % (i, d, WD_CN[datetime.strptime(d, "%Y-%m-%d").weekday()],
-                                            "（进行中）" if i in partial else "")
+    '<option value="%d">%s %s%s</option>' % (i, d, WD_CN[datetime.strptime(d, "%Y-%m-%d").weekday()], _flag(i))
     for i, d in enumerate(DATA["days"]))
 houropts = "".join('<option value="%d">%02d:00–%02d:00</option>' % (j, h, h + 1) for j, h in enumerate(DATA["hours"]))
 poolopts = "".join('<option value="%s">%s</option>' % (p, p) for p in ORDER)
 
-if partial:
-    pnote = "；".join("%s 为进行中，只计到 %s（有效 %.1f h）" % (DATA["days"][i], nowtxt, day_eff[i]) for i in partial)
-    pnote = pnote + "。"
-else:
-    pnote = ""
+notes = ["%s 为进行中，只计到 %s（有效 %.1f h）" % (DATA["days"][i], nowtxt, day_eff[i]) for i in partial]
+notes += ["%s 采样不全（有效 %.1f h）" % (DATA["days"][i], day_eff[i]) for i in gaps]
+pnote = ("；".join(notes) + "。") if notes else ""
 
 rng = DATA["days"][0] + " ~ " + DATA["days"][-1]
 doc = (doc.replace("__NOW__", nowtxt)

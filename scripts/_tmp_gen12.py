@@ -36,6 +36,7 @@ order = ["gy-001", "gy003", "gy-004", "gy-005", "gy006", "wlcb-001", "hk-001", "
 
 NOW = datetime.now()
 nowtxt = NOW.strftime("%Y-%m-%d %H:%M")
+TODAY = NOW.strftime("%Y-%m-%d")
 
 # 每天的有效采样时长（用于说明部分天/缺帧）
 day_eff = []
@@ -326,7 +327,7 @@ function renderWin(){
   var effH = cards ? eff / cards : 0;
   var tail = '';
   if (Math.abs(effH - winHours()) > 0.05) {
-    tail = '<span class="w2">· 有效采样 ' + effH.toFixed(1) + ' h（含进行中/缺帧折算）</span>';
+    tail = '<span class="w2">· 有效采样 ' + effH.toFixed(1) + ' h（含缺帧/未采满折算）</span>';
   }
   document.getElementById('win').innerHTML =
     '<span>统计窗口：</span><b>' + d + '</b><span>· ' + h + '</span><b>' + winHours() + ' h</b>' + tail +
@@ -561,17 +562,30 @@ renderAll();
 """
 
 WD_CN = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
-partial = [i for i, e in enumerate(day_eff) if e < NH - 0.05]
+_ref = pools[order[0]]["av"]
+partial = [i for i, d in enumerate(DJ["days"]) if d == TODAY]
+gaps = [i for i, d in enumerate(DJ["days"])
+        if d != TODAY and any(x == 0 for x in _ref[i * NH:(i + 1) * NH])]
+
+
+def _flag(i):
+    if i in partial:
+        return "（进行中）"
+    if i in gaps:
+        return "（采样不全）"
+    return ""
+
+
 dateopts = "".join(
-    '<option value="%d">%s %s%s</option>' % (i, d, WD_CN[datetime.strptime(d, "%Y-%m-%d").weekday()],
-                                            "（进行中）" if i in partial else "")
+    '<option value="%d">%s %s%s</option>' % (i, d, WD_CN[datetime.strptime(d, "%Y-%m-%d").weekday()], _flag(i))
     for i, d in enumerate(DJ["days"]))
 hourop = "".join('<option value="%d">%02d:00–%02d:00</option>' % (j, h, h + 1) for j, h in enumerate(DJ["hours"]))
 poolchk = "".join('<label data-p="%s"><input type="checkbox" value="%s">%s</label>' % (p, p, p) for p in order)
 
-if partial:
-    pnote = "；".join("%s 为进行中，只计到 %s（约 %.1f h）" % (DJ["days"][i], nowtxt, day_eff[i]) for i in partial)
-    pnote = "本次窗口内 " + pnote + "，故该天利用率按实际已发生的采样时长折算。"
+notes = ["%s 为进行中，只计到 %s（约 %.1f h）" % (DJ["days"][i], nowtxt, day_eff[i]) for i in partial]
+notes += ["%s 采样不全（约 %.1f h）" % (DJ["days"][i], day_eff[i]) for i in gaps]
+if notes:
+    pnote = "本次窗口内 " + "；".join(notes) + "，故该天利用率按实际已发生的采样时长折算。"
 else:
     pnote = ""
 
