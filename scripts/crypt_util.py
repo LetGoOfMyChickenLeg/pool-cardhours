@@ -142,14 +142,18 @@ def encrypt_bytes(plaintext, password, iterations=200_000):
 
 LOCK_HTML = """
 <div id="pa-lock">
-  <form id="pa-form" autocomplete="off">
+  <form id="pa-form" autocomplete="off" onsubmit="return false">
     <div class="pa-badge"></div>
     <div class="pa-title">访问受保护</div>
     <div class="pa-sub">请输入访问密码查看卡时看板</div>
     <input id="pa-pw" type="password" placeholder="访问密码" autocomplete="off" spellcheck="false">
     <button type="submit">进入</button>
     <div id="pa-msg"></div>
+    <div class="pa-hint">按「进入」后若页面刷新或无反应，请确认浏览器未禁用 JavaScript</div>
   </form>
+  <noscript>
+    <div class="pa-noscript">当前浏览器已禁用 JavaScript，无法解锁页面。请开启 JavaScript 后刷新重试。</div>
+  </noscript>
 </div>
 <style>
 #pa-lock{position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;
@@ -171,19 +175,14 @@ LOCK_HTML = """
 #pa-form button:hover{filter:brightness(1.05)}
 #pa-msg{min-height:17px;margin-top:10px;font-size:12.5px;color:#94a3b8}
 #pa-msg.err{color:#dc2626}
+.pa-hint{margin-top:8px;font-size:11.5px;line-height:1.5;color:#b6c0cf}
+.pa-noscript{position:fixed;left:14px;right:14px;bottom:14px;max-width:680px;margin:0 auto;
+  background:#fef2f2;color:#991b1b;border:1px solid #fecaca;border-radius:10px;
+  padding:12px 16px;font-size:13px}
 </style>
 <script id="pa-enc" type="application/json">__ENC__</script>
 <script>
 (function(){
-  var enc=JSON.parse(document.getElementById('pa-enc').textContent);
-  var lock=document.getElementById('pa-lock');
-  var form=document.getElementById('pa-form');
-  var input=document.getElementById('pa-pw');
-  var msg=document.getElementById('pa-msg');
-  var done=false, busy=false;
-  function b64u(s){var b=atob(s),u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u;}
-  function hexu(s){var u=new Uint8Array(s.length/2);for(var i=0;i<u.length;i++)u[i]=parseInt(s.substr(i*2,2),16);return u;}
-  function eq(a,b){if(a.length!==b.length)return false;var d=0;for(var i=0;i<a.length;i++)d|=a[i]^b[i];return d===0;}
   function fatal(text){
     var b=document.getElementById('pa-fatal');
     if(!b){
@@ -193,6 +192,24 @@ LOCK_HTML = """
     }
     b.textContent=text+'（刷新页面可重试）';
   }
+  window.addEventListener('error',function(ev){
+    fatal('页面脚本执行失败：'+((ev&&ev.message)||'未知错误'));
+  });
+  var enc;
+  try{
+    enc=JSON.parse(document.getElementById('pa-enc').textContent);
+  }catch(e){
+    fatal('解密配置读取失败：'+((e&&e.message)||e));
+    return;
+  }
+  var lock=document.getElementById('pa-lock');
+  var form=document.getElementById('pa-form');
+  var input=document.getElementById('pa-pw');
+  var msg=document.getElementById('pa-msg');
+  var done=false, busy=false;
+  function b64u(s){var b=atob(s),u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u;}
+  function hexu(s){var u=new Uint8Array(s.length/2);for(var i=0;i<u.length;i++)u[i]=parseInt(s.substr(i*2,2),16);return u;}
+  function eq(a,b){if(a.length!==b.length)return false;var d=0;for(var i=0;i<a.length;i++)d|=a[i]^b[i];return d===0;}
   function runApp(){
     if(done)return;done=true;
     var el=document.getElementById('pa-app');
