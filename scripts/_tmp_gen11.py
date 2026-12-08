@@ -5,6 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config
+import store
 
 DATA = json.load(open(str(config.BASE_DIR / "_week13d.json"), encoding="utf-8"))
 
@@ -20,7 +21,7 @@ META = {
     "gy006": ("Ascend910B-20", "贵阳", "单机测试池"),
     "wlcb-001": ("Ascend910B-20", "乌兰察布", "CI UT 池"),
     "hk-001": ("Ascend910B-20", "香港", "CI UT 池"),
-    "sz-lab": ("910B / 910A3 混合", "深圳", "混合测试池"),
+    "sz-lab": ("910B / 910A3 / npu 混合", "深圳", "混合测试池"),
     "sh-001": ("npu-32", "上海", "e2e 验证池"),
     "sh-002": ("npu-28", "上海", "算子 CI 池"),
     "cn12-001": ("Ascend910A3-20", "CN12 区", "CI/验证混合池"),
@@ -46,7 +47,7 @@ day_eff = [round(sum(min(1.0, DATA["pools"]["gy-001"]["frames"][d * NH + j] / 12
                      for j in range(NH)), 2) for d in range(ND)]
 
 data = {"days": DATA["days"], "hours": DATA["hours"], "nh": NH, "nb": NB, "order": ORDER,
-        "today": TODAY,
+        "today": TODAY, "hw": store.HW_NAMES,
         "pools": {p: {"meta": META[p], "frames": DATA["pools"][p]["frames"],
                       "machines": DATA["pools"][p]["machines"]} for p in ORDER}}
 
@@ -73,6 +74,11 @@ h1::before{content:"";position:absolute;left:0;top:3px;bottom:3px;width:5px;bord
 .chk input{accent-color:var(--brand)}
 .filters button{height:34px;padding:0 14px;border:1px solid var(--line);background:#fff;border-radius:8px;color:var(--ink2);cursor:pointer;font-size:13px}
 .filters button:hover{border-color:#cfd4dc;color:var(--ink)}
+.hwchips{display:inline-flex;gap:4px}
+.hwchips button{height:34px;padding:0 12px;border:1px solid var(--line);background:#fff;border-radius:8px;color:var(--ink2);cursor:pointer;font-size:13px}
+.hwchips button.on{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:600}
+.legend{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 10px;font-size:11.5px;color:var(--ink3)}
+.legend i,.ipc{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;vertical-align:middle}
 .grow{flex:1}
 .kpis{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0 16px}
 .kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:11px 16px;min-width:118px;box-shadow:var(--shadow)}
@@ -145,11 +151,13 @@ body.embed .wrap{padding-top:14px}body.embed h1,body.embed .sub{display:none}
   <select id="fdate"><option value="all">全部</option>__DATEOPTS__</select>
   <select id="fhour"><option value="all">全部时段 09–22 点</option>__HOUROPTS__</select>
   <select id="fpool"><option value="">全部资源池</option>__POOLOPTS__</select>
+  <span class="hwchips" id="fhw"></span>
   <input id="fq" type="search" placeholder="搜索 IP / 池名">
   <label class="chk"><input id="flow" type="checkbox">只看 &lt;20% 的机器</label>
   <button id="freset">重置</button>
   <span class="grow"></span>
 </div>
+<div class="legend" id="legend"></div>
 
 <div class="kpis" id="kpis"></div>
 <p class="scope" id="scope"></p>
@@ -174,14 +182,51 @@ body.embed .wrap{padding-top:14px}body.embed h1,body.embed .sub{display:none}
 <li>利用率 = 卡时 ÷ 可用卡时；机器默认按利用率降序，点表头可切换排序。</li>
 <li>__PARTIALNOTE__缺帧小时槽（不足 12 帧）：__MISS__。</li>
 <li>机器清单为窗口内快照出现过的全部机器，卡数取窗口内最大值；中途上线/下线的机器会保留，未在线时段计 0。</li>
+<li>硬件归属按节点 <span style="font-family:ui-monospace,Consolas,monospace">service_type</span> 判定：910B→A2、910A3→A3、npu-32/28→A5、310P→310P；sz-lab 等混合池按每台机器逐台归类，切换硬件选项即按该硬件拆分统计。</li>
 </ol>
 </div>
 </div>
 <script>
 var DATA = __PAYLOAD__;
-var state = {date:'all', hour:'all', pool:'', q:'', low:false};
+var state = {date:'all', hour:'all', pool:'', q:'', low:false, hw:'all'};
 var sortKey = 'util', sortDir = -1;
 var WD = ['周日','周一','周二','周三','周四','周五','周六'];
+var PC = {'gy-001':'#2563eb','gy003':'#7c3aed','gy-004':'#059669','gy-005':'#0d9488',
+  'gy006':'#b45309','wlcb-001':'#ea580c','hk-001':'#e11d48','sz-lab':'#9333ea',
+  'sh-001':'#0284c7','sh-002':'#4f46e5','cn12-001':'#16a34a','verl-hb3':'#ca8a04',
+  'aiframework-hb3':'#db2777'};
+function poolColor(p){ return PC[p] || '#64748b'; }
+function hwName(w){ return DATA.hw[w] || '未标注'; }
+function msOf(p){
+  var arr = DATA.pools[p].machines;
+  if (state.hw === 'all') return arr;
+  var w = +state.hw;
+  return arr.filter(function(m){ return m.w === w; });
+}
+function hwCounts(){
+  var c = {};
+  DATA.order.forEach(function(p){
+    if (state.pool && state.pool !== p) return;
+    DATA.pools[p].machines.forEach(function(m){ c[m.w] = (c[m.w] || 0) + 1; });
+  });
+  return c;
+}
+function renderHwChips(){
+  var c = hwCounts();
+  if (state.hw !== 'all' && !c[+state.hw]) state.hw = 'all';
+  var html = '<button data-hw="all" class="' + (state.hw === 'all' ? 'on' : '') + '">全部</button>';
+  DATA.hw.forEach(function(name, w){
+    if (!c[w]) return;
+    html += '<button data-hw="' + w + '" class="' + (state.hw === String(w) ? ' on' : '') + '">' +
+      name + '<span style="opacity:.6;font-size:11px;margin-left:3px">' + c[w] + '</span></button>';
+  });
+  document.getElementById('fhw').innerHTML = html;
+}
+function renderLegend(){
+  document.getElementById('legend').innerHTML = DATA.order.map(function(p){
+    return '<span><i style="background:' + poolColor(p) + '"></i>' + p + '</span>';
+  }).join('');
+}
 
 function pad(n){ return (n < 10 ? '0' : '') + n; }
 function hourLabel(j){ var h = DATA.hours[j]; return pad(h) + ':00–' + pad(h + 1) + ':00'; }
@@ -231,7 +276,9 @@ function poolRows(){
     if (state.pool && state.pool !== p) return;
     var pool = DATA.pools[p], cards = 0, used = 0, n = 0, dayUsed = [], maxDay = 0;
     var e = effH(p);
-    pool.machines.forEach(function(m){
+    var ms = msOf(p);
+    if (!ms.length) return;
+    ms.forEach(function(m){
       cards += m.cards; n++; used += usedOf(m);
       var pd = perDay(m);
       if (!dayUsed.length) dayUsed = pd; else dayUsed = dayUsed.map(function(v, i){ return v + pd[i]; });
@@ -258,6 +305,7 @@ function renderKpis(){
     '<div class="kpi"><b>' + (used && effHAll ? (used/effHAll).toFixed(0) : '-') + '</b><span>平均占用卡</span></div>';
   var effTail = Math.abs(effHAll - winHours()) > 0.05 ? ' · 有效采样 ' + effHAll.toFixed(1) + ' h' : '';
   document.getElementById('scope').textContent = '当前口径：' + scopeLabel() + effTail +
+    (state.hw !== 'all' ? ' · 硬件 ' + hwName(+state.hw) : '') +
     (state.pool ? ' · 仅 ' + state.pool : '') + (state.q ? ' · 搜索「' + state.q + '」' : '');
 }
 
@@ -266,14 +314,17 @@ function renderHourChart(){
   var cards = 0, sums = new Array(DATA.nh).fill(0), dens = new Array(DATA.nh).fill(0);
   DATA.order.forEach(function(p){
     if (state.pool && state.pool !== p) return;
+    var ms = msOf(p);
+    if (!ms.length) return;
     var pc = 0;
-    DATA.pools[p].machines.forEach(function(m){
+    ms.forEach(function(m){
       pc += m.cards; cards += m.cards;
       for (var j = 0; j < DATA.nh; j++) for (var a = 0; a < ds.length; a++) sums[j] += m.h[ds[a] * DATA.nh + j];
     });
     for (var j2 = 0; j2 < DATA.nh; j2++) for (var a2 = 0; a2 < ds.length; a2++) dens[j2] += pc * effAt(p, ds[a2], j2);
   });
   document.getElementById('hcap').textContent =
+    (state.hw !== 'all' ? hwName(+state.hw) + ' · ' : '') +
     (state.pool ? state.pool + ' · ' : '全部资源池 · ') + (state.date === 'all' ? DATA.days.length + ' 天合计' : DATA.days[+state.date]) +
     '，各小时利用率（分母 = 卡数 × 该小时有效天数）';
   var us = sums.map(function(v, j){ return dens[j] ? v/dens[j]*100 : 0; });
@@ -297,7 +348,7 @@ function renderPoolTable(){
       var on = (state.date !== 'all' && +state.date === i) ? ' class="on"' : '';
       return '<i style="height:' + h + 'px"' + on + ' title="' + DATA.days[i] + ' · ' + (state.hour==='all'?'全天':hourLabel(+state.hour)) + ': ' + v.toFixed(1) + ' 卡时"></i>';
     }).join('') + '</span>';
-    html += '<tr><td class="pool">' + r.pool + '</td><td class="n">' + r.n + '</td><td class="cards">' + r.cards + '</td>' +
+    html += '<tr><td class="pool" style="color:' + poolColor(r.pool) + '">' + r.pool + '</td><td class="n">' + r.n + '</td><td class="cards">' + r.cards + '</td>' +
       '<td class="tot">' + fmt(r.used) + '</td><td class="cap">' + Math.round(r.cap) + '</td>' +
       '<td class="util">' + bar(r.util) + '</td><td class="avg">' + r.avg.toFixed(1) + '</td><td>' + spark + '</td></tr>';
   });
@@ -316,7 +367,9 @@ function renderSections(){
     if (state.pool && state.pool !== p) return;
     var pool = DATA.pools[p], meta = pool.meta, ms = [];
     var e = effH(p);
-    pool.machines.forEach(function(m){
+    var poolMs = msOf(p);
+    if (!poolMs.length) return;
+    poolMs.forEach(function(m){
       var u = usedOf(m);
       var util = (m.cards && e) ? u/(m.cards*e)*100 : 0;
       var txt = (m.ip + ' ' + p + ' ' + meta.join(' ')).toLowerCase();
@@ -351,13 +404,18 @@ function renderSections(){
         return '<i style="height:' + Math.max(2, Math.round(pct/100*20)) + 'px;background:' + colorOf(pct) + '"' + on +
           ' title="' + hourLabel(j) + ' · ' + pct.toFixed(1) + '% · ' + v.toFixed(1) + ' 卡时"></i>';
       }).join('') + '</span>';
-      return '<tr><td class="ip">' + m.ip + '</td><td class="cards">' + m.cards + '</td>' + cells +
+      return '<tr><td class="ip"><i class="ipc" style="background:' + poolColor(p) + '"></i>' + m.ip + '</td><td class="cards">' + m.cards + '</td>' + cells +
         '<td class="tot">' + fmt(m.used) + '</td><td class="cap">' + Math.round(m.cards*e) + '</td>' +
         '<td class="util">' + bar(m.util) + '</td><td class="avg">' + m.avg.toFixed(1) + '</td><td>' + strip + '</td></tr>';
     }).join('');
 
-    out += '<section class="pool"><div class="phead"><div class="ptitle"><h3>' + p + '</h3>' +
-      '<span class="tag">' + meta[0] + '</span><span class="tag">' + meta[1] + '</span><span class="tag tag-p">' + meta[2] + '</span></div>' +
+    var comp = {};
+    pool.machines.forEach(function(m){ comp[m.w] = (comp[m.w] || 0) + 1; });
+    var hwtags = Object.keys(comp).sort(function(a, b){ return a - b; }).map(function(k){
+      return '<span class="tag">' + hwName(+k) + '×' + comp[k] + '</span>';
+    }).join('');
+    out += '<section class="pool"><div class="phead"><div class="ptitle"><h3 style="color:' + poolColor(p) + '">' + p + '</h3>' +
+      '<span class="tag">' + meta[0] + '</span><span class="tag">' + meta[1] + '</span><span class="tag tag-p">' + meta[2] + '</span>' + hwtags + '</div>' +
       '<div class="pkpi"><div><b>' + ms.length + '</b><span>机器</span></div><div><b>' + cards + '</b><span>卡数</span></div>' +
       '<div><b>' + fmt(used) + '</b><span>卡时</span></div><div><b>' + Math.round(cards*e) + '</b><span>可用卡时</span></div>' +
       '<div><b style="color:' + colorOf(putil) + '">' + putil.toFixed(1) + '%</b><span>利用率</span></div></div></div>' +
@@ -370,15 +428,21 @@ function renderSections(){
   document.getElementById('sections').innerHTML = out || '<div class="card"><div class="empty">无匹配资源池</div></div>';
 }
 
-function renderAll(){ renderKpis(); renderHourChart(); renderPoolTable(); renderSections(); }
+function renderAll(){ renderLegend(); renderHwChips(); renderKpis(); renderHourChart(); renderPoolTable(); renderSections(); }
 
 document.getElementById('fdate').addEventListener('change', function(e){ state.date = e.target.value; renderAll(); });
 document.getElementById('fhour').addEventListener('change', function(e){ state.hour = e.target.value; renderAll(); });
 document.getElementById('fpool').addEventListener('change', function(e){ state.pool = e.target.value; renderAll(); });
+document.getElementById('fhw').addEventListener('click', function(e){
+  var b = e.target.closest('button');
+  if (!b) return;
+  state.hw = b.dataset.hw;
+  renderAll();
+});
 document.getElementById('fq').addEventListener('input', function(e){ state.q = e.target.value.trim(); renderSections(); });
 document.getElementById('flow').addEventListener('change', function(e){ state.low = e.target.checked; renderSections(); });
 document.getElementById('freset').addEventListener('click', function(){
-  state = {date:'all', hour:'all', pool:'', q:'', low:false};
+  state = {date:'all', hour:'all', pool:'', q:'', low:false, hw:'all'};
   document.getElementById('fdate').value = 'all';
   document.getElementById('fhour').value = 'all';
   document.getElementById('fpool').value = '';

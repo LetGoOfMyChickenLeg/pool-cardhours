@@ -180,16 +180,31 @@ LOCK_HTML = """
   var form=document.getElementById('pa-form');
   var input=document.getElementById('pa-pw');
   var msg=document.getElementById('pa-msg');
-  var unlocked=false;
+  var done=false, busy=false;
   function b64u(s){var b=atob(s),u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u;}
   function hexu(s){var u=new Uint8Array(s.length/2);for(var i=0;i<u.length;i++)u[i]=parseInt(s.substr(i*2,2),16);return u;}
   function eq(a,b){if(a.length!==b.length)return false;var d=0;for(var i=0;i<a.length;i++)d|=a[i]^b[i];return d===0;}
+  function fatal(text){
+    var b=document.getElementById('pa-fatal');
+    if(!b){
+      b=document.createElement('div');b.id='pa-fatal';
+      b.style.cssText='position:fixed;left:14px;right:14px;bottom:14px;z-index:99999;max-width:680px;margin:0 auto;background:#fef2f2;color:#991b1b;border:1px solid #fecaca;border-radius:10px;padding:12px 16px;font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;box-shadow:0 8px 24px -12px rgba(0,0,0,.45)';
+      document.body.appendChild(b);
+    }
+    b.textContent=text+'（刷新页面可重试）';
+  }
   function runApp(){
-    if(unlocked)return;unlocked=true;
+    if(done)return;done=true;
     var el=document.getElementById('pa-app');
-    var s=document.createElement('script');s.textContent=el.textContent;document.body.appendChild(s);
-    el.parentNode.removeChild(el);
+    var code=el.textContent;
     lock.parentNode.removeChild(lock);
+    try{
+      window.eval(code);
+    }catch(e){
+      fatal('页面脚本执行失败：'+((e&&e.message)||e));
+      if(window.console&&console.error)console.error(e);
+    }
+    if(el.parentNode)el.parentNode.removeChild(el);
   }
   function unlock(p){
     return crypto.subtle.importKey('raw',new TextEncoder().encode(p),'PBKDF2',false,['deriveBits']).then(function(km){
@@ -212,14 +227,28 @@ LOCK_HTML = """
   }
   function tryUnlock(p){
     return unlock(p).catch(function(e){
-      msg.textContent='密码不正确';msg.className='err';input.select();throw e;
+      msg.textContent=(e&&e.message==='bad')?'密码不正确':'解密失败：'+((e&&e.message)||e);
+      msg.className='err';input.select();throw e;
     });
   }
   form.addEventListener('submit',function(ev){
     ev.preventDefault();
-    if(!window.crypto||!crypto.subtle){msg.textContent='需要 HTTPS 环境才能解锁';msg.className='err';return;}
-    msg.textContent='验证中…';msg.className='';
-    tryUnlock(input.value).catch(function(){});
+    if(!window.crypto||!crypto.subtle){msg.textContent='当前浏览器不支持 WebCrypto，请改用最新版 Chrome / Edge / Safari';msg.className='err';return;}
+    if(typeof TextEncoder==='undefined'||typeof TextDecoder==='undefined'){msg.textContent='当前浏览器版本过低，请升级后再试';msg.className='err';return;}
+    if(busy)return;
+    busy=true;msg.textContent='验证中…';msg.className='';
+    var timer=setTimeout(function(){
+      if(msg.textContent==='验证中…'){msg.textContent='解密耗时较长，请稍候；长时间无响应请刷新页面';msg.className='err';}
+    },20000);
+    function fin(){busy=false;clearTimeout(timer);}
+    try{
+      tryUnlock(input.value).then(fin,fin);
+    }catch(e){
+      fin();
+      msg.textContent='解密失败：'+((e&&e.message)||e);
+      msg.className='err';
+      if(window.console&&console.error)console.error(e);
+    }
   });
   setTimeout(function(){input.focus();},50);
 })();
@@ -252,8 +281,12 @@ def _json_object_end(text, start):
     raise ValueError("未找到 DATA JSON 的结束位置")
 
 
-def protect_html(html, password, iterations=200_000):
-    """把页面里 `var DATA = {...};` 的明文数据加密，并注入密码解锁层。"""
+def extract_payload(html):
+    """拆出页面里的明文数据与可执行模板。
+
+    返回 (template, json_text)：template 中 `var DATA = {...}` 被替换为
+    `var DATA = window.__DATA__`，其余样式与脚本原样保留，可直接放入 iframe。
+    """
     mark = "var DATA = "
     pos = html.find(mark)
     if pos < 0:
@@ -263,21 +296,27 @@ def protect_html(html, password, iterations=200_000):
         raise ValueError("var DATA 后面不是 JSON 对象")
     j1 = _json_object_end(html, j0)
     json_text = html[j0:j1]
+    return html[:j0] + "window.__DATA__" + html[j1:], json_text
 
+
+def protect_html(html, password, iterations=200_000):
+    """把页面里 `var DATA = {...};` 的明文数据加密，并注入密码解锁层。"""
+    template, json_text = extract_payload(html)
     blob = encrypt_bytes(json_text.encode("utf-8"), password, iterations)
 
-    open_pos = html.rfind("<script", 0, pos)
+    pos = template.find("window.__DATA__")
+    open_pos = template.rfind("<script", 0, pos)
     if open_pos < 0:
         raise ValueError("未找到 DATA 所在的 script 标签")
-    head_end = html.index(">", open_pos) + 1
-    close_pos = html.index("</script>", j1)
+    head_end = template.index(">", open_pos) + 1
+    close_pos = template.index("</script>", pos)
 
-    inner = html[head_end:close_pos].replace(json_text, "window.__DATA__", 1)
+    inner = template[head_end:close_pos]
     enc_json = json.dumps(blob, ensure_ascii=False, separators=(",", ":"))
 
-    result = (html[:open_pos]
+    result = (template[:open_pos]
               + '<script type="text/plain" id="pa-app">' + inner + "</script>"
-              + html[close_pos + len("</script>"):])
+              + template[close_pos + len("</script>"):])
 
     lock = LOCK_HTML.replace("__ENC__", enc_json)
     if "</body>" in result:

@@ -70,6 +70,27 @@ def mask_ip(ip):
     return ".".join(parts)
 
 
+HW_NAMES = ["A2", "A3", "A5", "310P", "未标注"]
+# 没有 service_type 时的兜底（老数据/新机器）
+POOL_HW = {"gy-001": 0, "gy003": 3, "gy-004": 1, "gy-005": 1, "gy006": 0,
+           "wlcb-001": 0, "hk-001": 0, "sz-lab": 4, "sh-001": 2, "sh-002": 2,
+           "cn12-001": 1, "verl-hb3": 1, "aiframework-hb3": 1}
+
+
+def hw_of(st, pool):
+    """节点规格 -> 硬件代号：0=A2 1=A3 2=A5 3=310P 4=未标注"""
+    s = str(st or "").upper()
+    if "910A3" in s:
+        return 1
+    if "910B" in s:
+        return 0
+    if "310P" in s:
+        return 3
+    if s.startswith("NPU"):
+        return 2
+    return POOL_HW.get(pool, 4)
+
+
 def save_pool_day(day, pools):
     ensure()
     safe = {}
@@ -116,7 +137,7 @@ def load_merged(limit_days=None):
     nb = NH * len(days)
 
     merged_pools = {}
-    for day in days:
+    for di, day in enumerate(days):
         obj = json.loads((POOL_DIR / (day + ".json")).read_text(encoding="utf-8"))
         day_pools = obj.get("pools", {})
         for pname in set(list(merged_pools) + list(day_pools)):
@@ -132,20 +153,31 @@ def load_merged(limit_days=None):
             present = {}
             for m in src.get("machines", []):
                 present[m["ip"]] = m
-                mm = dst["machines"].setdefault(m["ip"], {"ip": m["ip"], "cards": 0, "h": []})
+                mm = dst["machines"].get(m["ip"])
+                if mm is None:
+                    # 中途才出现的机器，前面各天补零，保持与整体窗口对齐
+                    mm = dst["machines"][m["ip"]] = {"ip": m["ip"], "cards": 0, "h": [0.0] * (di * NH), "st": ""}
                 mm["cards"] = max(mm["cards"], int(m.get("cards", 0)))
+                if m.get("st"):
+                    mm["st"] = m["st"]
                 h = (m.get("h") or [])[:NH]
                 mm["h"] += h + [0.0] * (NH - len(h))
             for ip, mm in dst["machines"].items():
                 if ip not in present:
                     mm["h"] += [0.0] * NH
 
+    for p in merged_pools.values():
+        for mm in p["machines"].values():
+            if len(mm["h"]) < nb:
+                mm["h"] += [0.0] * (nb - len(mm["h"]))
+
     pools_out = {}
     for pname, p in merged_pools.items():
         pools_out[pname] = {
             "frames": p["frames"],
             "machines": sorted(
-                [{"ip": ip, "cards": mm["cards"], "h": [round(v, 2) for v in mm["h"]]}
+                [{"ip": ip, "cards": mm["cards"], "h": [round(v, 2) for v in mm["h"]],
+                  "st": mm.get("st", ""), "w": hw_of(mm.get("st"), pname)}
                  for ip, mm in p["machines"].items()],
                 key=lambda x: tuple(x["ip"].split(".")),
             ),

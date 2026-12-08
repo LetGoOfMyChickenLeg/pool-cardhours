@@ -39,6 +39,7 @@ def fetch_day(day):
             continue
         ok += 1
         cards = {}
+        st_map = {}
         hourly = collections.defaultdict(lambda: [0.0] * NH)
         frames = [0] * NH
         for snap in snaps:
@@ -49,6 +50,9 @@ def fetch_day(day):
                 continue
             k = t.hour - HOURS[0]
             frames[k] += 1
+            for n in snap.get("nodes") or []:
+                if n.get("node_ip") and n.get("service_type"):
+                    st_map[n["node_ip"]] = n["service_type"]
             for ip, c in (snap.get("node_cards") or {}).items():
                 cards[ip] = max(cards.get(ip, 0), int(c))
             for ip, u in (snap.get("node_used") or {}).items():
@@ -56,7 +60,8 @@ def fetch_day(day):
         pools[pool] = {
             "frames": frames,
             "machines": [
-                {"ip": ip, "cards": cards[ip], "h": [round(v, 2) for v in hourly[ip]]}
+                {"ip": ip, "cards": cards[ip], "st": st_map.get(ip, ""),
+                 "h": [round(v, 2) for v in hourly[ip]]}
                 for ip in sorted(cards, key=lambda x: tuple(int(v) for v in x.split(".")))
             ],
         }
