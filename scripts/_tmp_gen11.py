@@ -83,12 +83,13 @@ h1::before{content:"";position:absolute;left:0;top:3px;bottom:3px;width:5px;bord
 .dr{position:relative}
 .dr>button{height:34px;padding:0 12px;border:1px solid var(--line);background:#fff;border-radius:8px;color:var(--ink);cursor:pointer;font-size:13px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .dr>button:hover{border-color:#cfd4dc;color:var(--ink)}
-.drcal{display:none;position:absolute;top:38px;left:0;z-index:60;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 28px rgba(17,24,39,.12);padding:10px;min-width:264px}
+.drcal{display:none;position:absolute;top:38px;left:0;z-index:60;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 28px rgba(17,24,39,.12);padding:10px;min-width:264px;max-width:calc(100vw - 40px)}
 .drcal.show{display:block}
 .drhead{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink2);margin-bottom:8px}
-.drhead .drmv{border:0;background:none;color:var(--ink2);cursor:pointer;font-size:13px;line-height:1;padding:2px 6px;border-radius:5px}
-.drhead .drmv:hover{color:var(--ink);background:#f1f5fb}
 .drclose{margin-left:auto;cursor:pointer;color:var(--ink3);font-size:15px;line-height:1;padding:2px 5px;border-radius:5px}
+.dwrap{display:flex;gap:18px;align-items:flex-start}
+.dcol{flex:0 0 auto}
+.dgm{font-size:11.5px;color:var(--ink2);margin-bottom:6px;font-weight:600;text-align:center}
 .drclose:hover{color:var(--ink);background:#f1f5fb}
 .dgw{display:grid;grid-template-columns:repeat(7,34px);gap:2px;margin-bottom:4px}
 .dgw i{font-style:normal;text-align:center;font-size:11px;color:var(--ink3);line-height:22px}
@@ -176,13 +177,10 @@ body.embed .wrap{padding-top:14px}body.embed h1,body.embed .sub{display:none}
     <button id="drbtn" type="button"><span id="drbtxt">请选择日期</span><i style="font-style:normal">▾</i></button>
     <div class="drcal" id="drcal">
       <div class="drhead">
-        <button type="button" class="drmv" id="drprev">◀</button>
         <span id="drlabel"></span>
-        <button type="button" class="drmv" id="drnext">▶</button>
         <span class="drclose" id="drclose">✕</span>
       </div>
-      <div class="dgw"><i>一</i><i>二</i><i>三</i><i>四</i><i>五</i><i>六</i><i>日</i></div>
-      <div class="dgg" id="dgg"></div>
+      <div class="dwrap" id="dgg"></div>
       <div class="drfoot"><span id="drmsg"></span></div>
     </div>
   </div>
@@ -478,7 +476,6 @@ function renderSections(){
 
 function renderAll(){ renderLegend(); renderHwChips(); renderKpis(); renderHourChart(); renderPoolTable(); renderSections(); }
 
-var calYm = {y: +DATA.days[DATA.days.length - 1].slice(0,4), m: +DATA.days[DATA.days.length - 1].slice(5,7)};
 var drmsgT = null;
 function idxOf(ymd){ for (var i = 0; i < DATA.days.length; i++) if (DATA.days[i] === ymd) return i; return -1; }
 function selTxt(){
@@ -492,24 +489,34 @@ function drMsg(t, err){
   if (err) { clearTimeout(drmsgT); drmsgT = setTimeout(function(){ drMsg(selTxt()); }, 2400); }
 }
 function renderCal(){
-  document.getElementById('drlabel').textContent = calYm.y + ' 年 ' + calYm.m + ' 月';
-  var y = calYm.y, m = calYm.m;
-  var lead = (new Date(y + '-' + pad(m) + '-01T00:00:00').getDay() + 6) % 7;
-  var dim = new Date(y, m, 0).getDate();
+  var last = DATA.days[DATA.days.length - 1];
+  document.getElementById('drlabel').textContent = DATA.days[0].slice(5) + ' ~ ' + last.slice(5);
+  var mons = [];
+  DATA.days.forEach(function(d){
+    var k = d.slice(0, 7);
+    if (!mons.length || mons[mons.length - 1].k !== k) mons.push({k: k, y: +d.slice(0,4), m: +d.slice(5,7)});
+  });
   var html = '';
-  for (var i = 0; i < lead; i++) html += '<button class="off" tabindex="-1"></button>';
-  for (var d = 1; d <= dim; d++) {
-    var ymd = y + '-' + pad(m) + '-' + pad(d);
-    var inr = ymd >= DATA.days[0] && ymd <= DATA.days[DATA.days.length - 1] && idxOf(ymd) >= 0;
-    var idx = inr ? idxOf(ymd) : -1;
-    var cls = 'd';
-    if (!inr) cls = 'off';
-    else if (inSel(idx)) cls = 'in';
-    if (inr && idx === state.d0) cls += ' a';
-    if (state.d1 !== null && inr && idx === state.d1) cls += ' b';
-    if (inr && ymd === DATA.today) cls += ' today';
-    html += '<button class="' + cls + '" data-i="' + idx + '" title="' + ymd + ' ' + WD[new Date(ymd + 'T00:00:00').getDay()] + '"><span>' + d + '</span><span class="dw">' + WD[new Date(ymd + 'T00:00:00').getDay()].slice(1) + '</span></button>';
-  }
+  mons.forEach(function(mm){
+    var y = mm.y, m = mm.m;
+    var lead = (new Date(y + '-' + pad(m) + '-01T00:00:00').getDay() + 6) % 7;
+    var dim = new Date(y, m, 0).getDate();
+    var g = '<div class="dgw"><i>一</i><i>二</i><i>三</i><i>四</i><i>五</i><i>六</i><i>日</i></div><div class="dgg">';
+    for (var i = 0; i < lead; i++) g += '<button class="off" tabindex="-1"></button>';
+    for (var d = 1; d <= dim; d++) {
+      var ymd = y + '-' + pad(m) + '-' + pad(d);
+      var inr = ymd >= DATA.days[0] && ymd <= last && idxOf(ymd) >= 0;
+      var idx = inr ? idxOf(ymd) : -1;
+      var cls = 'd';
+      if (!inr) cls = 'off';
+      else if (inSel(idx)) cls = 'in';
+      if (inr && idx === state.d0) cls += ' a';
+      if (state.d1 !== null && inr && idx === state.d1) cls += ' b';
+      if (inr && ymd === DATA.today) cls += ' today';
+      g += '<button class="' + cls + '" data-i="' + idx + '" title="' + ymd + ' ' + WD[new Date(ymd + 'T00:00:00').getDay()] + '"><span>' + d + '</span><span class="dw">' + WD[new Date(ymd + 'T00:00:00').getDay()].slice(1) + '</span></button>';
+    }
+    html += '<div class="dcol"><div class="dgm">' + y + ' 年 ' + m + ' 月</div>' + g + '</div>';
+  });
   document.getElementById('dgg').innerHTML = html;
 }
 function updateDrBtn(){
@@ -520,16 +527,11 @@ document.getElementById('drbtn').addEventListener('click', function(){
   var cal = document.getElementById('drcal');
   cal.classList.toggle('show');
   if (cal.classList.contains('show')) {
-    var ref = state.d1 !== null ? state.d1 : (state.d0 !== null ? state.d0 : DATA.days.length - 1);
-    var rd = DATA.days[ref];
-    calYm.y = +rd.slice(0,4); calYm.m = +rd.slice(5,7);
     renderCal();
     drMsg(selTxt());
   }
 });
 document.getElementById('drclose').addEventListener('click', function(){ document.getElementById('drcal').classList.remove('show'); });
-document.getElementById('drprev').addEventListener('click', function(){ calYm.m--; if (calYm.m < 1) { calYm.m = 12; calYm.y--; } renderCal(); });
-document.getElementById('drnext').addEventListener('click', function(){ calYm.m++; if (calYm.m > 12) { calYm.m = 1; calYm.y++; } renderCal(); });
 document.getElementById('dgg').addEventListener('click', function(e){
   var b = e.target.closest('button');
   if (!b || b.classList.contains('off') || b.dataset.i === undefined) return;

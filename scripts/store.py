@@ -4,6 +4,7 @@
 每次刷新只覆盖最近几天，历史文件不动，因此可长期累积。
 """
 import json
+import random
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -60,13 +61,14 @@ def _atomic_write(path, obj):
 
 
 def mask_ip(ip):
-    """主机号转两位十六进制并在末位前插入 *，幂等，如 192.0.2.255 → 192.0.2.f*f。"""
+    """主机号转两位十六进制并在末位前插入确定性伪随机位，幂等，如 192.0.2.255 → 192.0.2.f8f。"""
     parts = str(ip).split(".")
     if len(parts) == 4 and parts[3].isdigit():
         h = format(int(parts[3]), "x")
         if len(h) == 1:
             h = "0" + h
-        parts[3] = h[:-1] + "*" + h[-1]
+        d = format(random.Random(str(ip)).randrange(16), "x")
+        parts[3] = h[:-1] + d + h[-1]
     return ".".join(parts)
 
 
