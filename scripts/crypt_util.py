@@ -145,14 +145,13 @@ LOCK_HTML = """
   <form id="pa-form" autocomplete="off" onsubmit="return false">
     <div class="pa-badge"></div>
     <div class="pa-title">访问受保护</div>
-    <div class="pa-sub">请输入访问密码查看卡时看板</div>
+    <div class="pa-sub">请输入访问密码</div>
     <input id="pa-pw" type="password" placeholder="访问密码" autocomplete="off" spellcheck="false">
-    <button type="submit">进入</button>
+    <button type="submit">登录</button>
     <div id="pa-msg"></div>
-    <div class="pa-hint">按「进入」后若页面刷新或无反应，请确认浏览器未禁用 JavaScript</div>
   </form>
   <noscript>
-    <div class="pa-noscript">当前浏览器已禁用 JavaScript，无法解锁页面。请开启 JavaScript 后刷新重试。</div>
+    <div class="pa-noscript">当前环境无法完成验证，请更换浏览器后重试。</div>
   </noscript>
 </div>
 <style>
@@ -175,7 +174,6 @@ LOCK_HTML = """
 #pa-form button:hover{filter:brightness(1.05)}
 #pa-msg{min-height:17px;margin-top:10px;font-size:12.5px;color:#94a3b8}
 #pa-msg.err{color:#dc2626}
-.pa-hint{margin-top:8px;font-size:11.5px;line-height:1.5;color:#b6c0cf}
 .pa-noscript{position:fixed;left:14px;right:14px;bottom:14px;max-width:680px;margin:0 auto;
   background:#fef2f2;color:#991b1b;border:1px solid #fecaca;border-radius:10px;
   padding:12px 16px;font-size:13px}
@@ -190,16 +188,16 @@ LOCK_HTML = """
       b.style.cssText='position:fixed;left:14px;right:14px;bottom:14px;z-index:99999;max-width:680px;margin:0 auto;background:#fef2f2;color:#991b1b;border:1px solid #fecaca;border-radius:10px;padding:12px 16px;font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;box-shadow:0 8px 24px -12px rgba(0,0,0,.45)';
       document.body.appendChild(b);
     }
-    b.textContent=text+'（刷新页面可重试）';
+    b.textContent=text||'加载失败，请稍后重试';
   }
   window.addEventListener('error',function(ev){
-    fatal('页面脚本执行失败：'+((ev&&ev.message)||'未知错误'));
+    fatal('页面加载失败');
   });
   var enc;
   try{
     enc=JSON.parse(document.getElementById('pa-enc').textContent);
   }catch(e){
-    fatal('解密配置读取失败：'+((e&&e.message)||e));
+    fatal('页面加载失败');
     return;
   }
   var lock=document.getElementById('pa-lock');
@@ -218,7 +216,7 @@ LOCK_HTML = """
     try{
       window.eval(code);
     }catch(e){
-      fatal('页面脚本执行失败：'+((e&&e.message)||e));
+      fatal('页面加载失败');
       if(window.console&&console.error)console.error(e);
     }
     if(el.parentNode)el.parentNode.removeChild(el);
@@ -244,25 +242,25 @@ LOCK_HTML = """
   }
   function tryUnlock(p){
     return unlock(p).catch(function(e){
-      msg.textContent=(e&&e.message==='bad')?'密码不正确':'解密失败：'+((e&&e.message)||e);
+      msg.textContent='密码不正确';
       msg.className='err';input.select();throw e;
     });
   }
   form.addEventListener('submit',function(ev){
     ev.preventDefault();
-    if(!window.crypto||!crypto.subtle){msg.textContent='当前浏览器不支持 WebCrypto，请改用最新版 Chrome / Edge / Safari';msg.className='err';return;}
-    if(typeof TextEncoder==='undefined'||typeof TextDecoder==='undefined'){msg.textContent='当前浏览器版本过低，请升级后再试';msg.className='err';return;}
+    if(!window.crypto||!crypto.subtle){msg.textContent='暂时无法验证，请稍后重试';msg.className='err';return;}
+    if(typeof TextEncoder==='undefined'||typeof TextDecoder==='undefined'){msg.textContent='暂时无法验证，请稍后重试';msg.className='err';return;}
     if(busy)return;
     busy=true;msg.textContent='验证中…';msg.className='';
     var timer=setTimeout(function(){
-      if(msg.textContent==='验证中…'){msg.textContent='解密耗时较长，请稍候；长时间无响应请刷新页面';msg.className='err';}
+      if(msg.textContent==='验证中…'){msg.textContent='验证中，请稍候…';msg.className='err';}
     },20000);
     function fin(){busy=false;clearTimeout(timer);}
     try{
       tryUnlock(input.value).then(fin,fin);
     }catch(e){
       fin();
-      msg.textContent='解密失败：'+((e&&e.message)||e);
+      msg.textContent='密码不正确';
       msg.className='err';
       if(window.console&&console.error)console.error(e);
     }
