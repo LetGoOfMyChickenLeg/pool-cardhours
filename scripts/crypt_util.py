@@ -246,8 +246,7 @@ LOCK_HTML = """
       msg.className='err';input.select();throw e;
     });
   }
-  form.addEventListener('submit',function(ev){
-    ev.preventDefault();
+  function doLogin(){
     if(!window.crypto||!crypto.subtle){msg.textContent='暂时无法验证，请稍后重试';msg.className='err';return;}
     if(typeof TextEncoder==='undefined'||typeof TextDecoder==='undefined'){msg.textContent='暂时无法验证，请稍后重试';msg.className='err';return;}
     if(busy)return;
@@ -263,6 +262,16 @@ LOCK_HTML = """
       msg.textContent='密码不正确';
       msg.className='err';
       if(window.console&&console.error)console.error(e);
+    }
+  }
+  form.addEventListener('submit',function(ev){
+    ev.preventDefault();
+    doLogin();
+  });
+  input.addEventListener('keydown',function(ev){
+    if(ev.key==='Enter'||ev.keyCode===13){
+      ev.preventDefault();
+      doLogin();
     }
   });
   setTimeout(function(){input.focus();},50);
