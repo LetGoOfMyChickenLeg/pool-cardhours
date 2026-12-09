@@ -45,7 +45,7 @@ for d in range(ND):
     day_eff.append(round(eff, 2))
 
 data = {"days": DJ["days"], "hours": DJ["hours"], "nh": NH, "nb": NB, "order": order,
-        "pools": pools, "jobs": jobs,
+        "pools": pools, "jobs": jobs, "today": TODAY,
         "podTotal": round(pod_total, 1), "snapTotal": round(snap_total, 1),
         "shown": round(sum(j["total"] for j in jobs), 1)}
 payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
@@ -70,6 +70,30 @@ h1::before{content:"";position:absolute;left:0;top:3px;bottom:3px;width:5px;bord
 .filters button{height:34px;padding:0 14px;border:1px solid var(--line);background:#fff;border-radius:8px;color:var(--ink2);cursor:pointer;font-size:13px}
 .filters button:hover{border-color:#cfd4dc;color:var(--ink)}
 .grow{flex:1}
+#dr{position:relative}
+#dr>button{height:34px;padding:0 12px;border:1px solid var(--line);background:#fff;border-radius:8px;color:var(--ink);cursor:pointer;font-size:13px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+#dr>button:hover{border-color:#cfd4dc}
+#dr .drcal{display:none;position:absolute;top:38px;left:0;z-index:60;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 28px rgba(17,24,39,.12);padding:10px;min-width:264px}
+#dr .drcal.show{display:block}
+#dr .drhead{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink2);margin-bottom:8px}
+#dr .drhead .drmv{border:0;background:none;color:var(--ink2);cursor:pointer;font-size:13px;line-height:1;padding:2px 6px;border-radius:5px}
+#dr .drhead .drmv:hover{color:var(--ink);background:#f1f5fb}
+#dr .drclose{margin-left:auto;cursor:pointer;color:var(--ink3);font-size:15px;line-height:1;padding:2px 5px;border-radius:5px}
+#dr .drclose:hover{color:var(--ink);background:#f1f5fb}
+#dr .dgw{display:grid;grid-template-columns:repeat(7,34px);gap:2px;margin-bottom:4px}
+#dr .dgw i{font-style:normal;text-align:center;font-size:11px;color:var(--ink3);line-height:22px}
+#dr .dgg{display:grid;grid-template-columns:repeat(7,34px);gap:2px}
+#dr .dgg button{position:relative;border:0;background:none;height:34px;border-radius:7px;cursor:pointer;font-size:13px;color:var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.15;padding:0}
+#dr .dgg button .dw{font-size:9.5px;color:var(--ink3)}
+#dr .dgg button.off{color:#d3d8df;cursor:default}
+#dr .dgg button.today::after{content:"";position:absolute;bottom:3px;left:50%;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:var(--brand)}
+#dr .dgg button.in{background:var(--brand-soft)}
+#dr .dgg button.a,#dr .dgg button.b{background:var(--brand);color:#fff;font-weight:700}
+#dr .dgg button.a .dw,#dr .dgg button.b .dw{color:rgba(255,255,255,.85)}
+#dr .dgg button:hover:not(.off):not(.in){background:#f1f5fb}
+#dr .drfoot{display:flex;align-items:center;margin-top:8px;min-height:18px}
+#drmsg{font-size:11.5px;color:var(--ink3)}
+#drmsg.err{color:#dc2626}
 .ms{position:relative}
 .ms>button{height:34px;padding:0 12px;border:1px solid var(--line);background:#fff;border-radius:8px;color:var(--ink);cursor:pointer;font-size:13px;display:inline-flex;align-items:center;gap:6px}
 .ms>button.on{border-color:var(--brand);background:var(--brand-soft);color:#0b4fb3}
@@ -152,7 +176,20 @@ body.embed .wrap{padding-top:14px}body.embed h1,body.embed .sub{display:none}
 <p class="sub">__RANGE__，每日 09:00–22:00 · 数据源 <span style="font-family:ui-monospace,Consolas,monospace">/api/v1/envs/history</span> Pod 生命周期 + <span style="font-family:ui-monospace,Consolas,monospace">/clusters/capacity</span> 快照 · 生成于 __NOW__</p>
 
 <div class="filters">
-  <select id="fdate"><option value="all">全部（合计）</option>__DATEOPTS__</select>
+  <div id="dr">
+    <button id="drbtn" type="button"><span id="drbtxt">请选择日期</span><i style="font-style:normal">▾</i></button>
+    <div class="drcal" id="drcal">
+      <div class="drhead">
+        <button type="button" class="drmv" id="drprev">◀</button>
+        <span id="drlabel"></span>
+        <button type="button" class="drmv" id="drnext">▶</button>
+        <span class="drclose" id="drclose">✕</span>
+      </div>
+      <div class="dgw"><i>一</i><i>二</i><i>三</i><i>四</i><i>五</i><i>六</i><i>日</i></div>
+      <div class="dgg" id="dgg"></div>
+      <div class="drfoot"><span id="drmsg"></span></div>
+    </div>
+  </div>
   <select id="fhour"><option value="all">全部时段 09–22 点</option>__HOUROPTS__</select>
   <div class="ms" id="ms">
     <button id="msbtn">全部资源池 ▾</button>
@@ -208,7 +245,7 @@ body.embed .wrap{padding-top:14px}body.embed h1,body.embed .sub{display:none}
 </div>
 <script>
 var DATA = __PAYLOAD__;
-var state = {date:'all', hour:'all', pools:DATA.order.slice(), q:'', job:null};
+var state = {d0: Math.max(0, DATA.days.length - 14), d1: DATA.days.length - 1, hour:'all', pools:DATA.order.slice(), q:'', job:null};
 var sortKey = 'v', sortDir = -1;
 var MAXROWS = 500;
 var WD = ['周日','周一','周二','周三','周四','周五','周六'];
@@ -218,7 +255,17 @@ var CACHE = {};
 function pad(n){ return (n < 10 ? '0' : '') + n; }
 function hourLabel(j){ return pad(DATA.hours[j]) + ':00–' + pad(DATA.hours[j] + 1) + ':00'; }
 function dayLabel(d){ var x = new Date(DATA.days[d] + 'T00:00:00'); return DATA.days[d].slice(5) + ' ' + WD[x.getDay()]; }
-function dayIdxs(){ return state.date === 'all' ? DATA.days.map(function(_, i){ return i; }) : [+state.date]; }
+function dayIdxs(){
+  var a = [], i;
+  if (state.d1 === null) { if (state.d0 !== null) a.push(state.d0); return a; }
+  for (i = state.d0; i <= state.d1; i++) a.push(i);
+  return a;
+}
+function rangeTxt(){
+  if (state.d1 === null) return DATA.days[state.d0] + ' ' + WD[new Date(DATA.days[state.d0] + 'T00:00:00').getDay()];
+  return DATA.days[state.d0].slice(5) + ' ~ ' + DATA.days[state.d1].slice(5) + '（' + (state.d1 - state.d0 + 1) + ' 天）';
+}
+function inSel(i){ return state.d0 <= i && i <= (state.d1 === null ? state.d0 : state.d1); }
 function hourIdxs(){ return state.hour === 'all' ? DATA.hours.map(function(_, j){ return j; }) : [+state.hour]; }
 function selBuckets(){
   if (CACHE.bs) return CACHE.bs;
@@ -317,7 +364,7 @@ function rows(){
 }
 
 function renderWin(){
-  var d = state.date === 'all' ? '全部 ' + DATA.days.length + ' 天合计' : dayLabel(+state.date);
+  var d = rangeTxt();
   var h = state.hour === 'all' ? '每日 09:00–22:00' : hourLabel(+state.hour);
   var ps = state.pools.length === DATA.order.length ? '全部 ' + DATA.order.length + ' 个资源池' :
     (state.pools.length === 0 ? '未选资源池' :
@@ -423,12 +470,12 @@ function renderTable(rs, attrTotal){
   document.getElementById('hint').textContent = rs.length > MAXROWS ? ('仅显示前 ' + MAXROWS + ' 条，请用搜索缩小范围') : '';
   document.getElementById('jb').innerHTML = shown.map(function(r, i){
     var jb = r.jb, sel = (state.job === jb.j) ? ' sel' : '';
-    var dv = dayVals(jb), dmax = Math.max.apply(null, dv), dsel = state.date === 'all' ? -1 : +state.date;
+    var dv = dayVals(jb), dmax = Math.max.apply(null, dv);
     var hv = hourVals(jb), hmax = Math.max.apply(null, hv), hsel = state.hour === 'all' ? -1 : +state.hour;
     var dstrip = '<span class="strip d">' + dv.map(function(v, d){
       var hh = dmax ? Math.max(2, Math.round(v/dmax*20)) : 2;
       return '<i style="height:' + hh + 'px;opacity:' + (dmax ? (0.35 + 0.65*v/dmax).toFixed(2) : 1) + '"' +
-        (d === dsel ? ' class="on"' : '') + ' title="' + dayLabel(d) + ' · ' + v.toFixed(1) + ' 卡时"></i>';
+        (inSel(d) ? ' class="on"' : '') + ' title="' + dayLabel(d) + ' · ' + v.toFixed(1) + ' 卡时"></i>';
     }).join('') + '</span>';
     var hstrip = '<span class="strip h">' + hv.map(function(v, j){
       var hh = hmax ? Math.max(2, Math.round(v/hmax*20)) : 2;
@@ -456,7 +503,7 @@ function renderDetail(){
   a.forEach(function(x){ if (x / 10 > maxv) maxv = x / 10; });
   var head = '<tr><th class="dy"></th>' + DATA.hours.map(function(h){ return '<th>' + h + '</th>'; }).join('') + '</tr>';
   var body = DATA.days.map(function(dt, d){
-    var on = (state.date !== 'all' && +state.date === d) ? ' class="on"' : '';
+    var on = inSel(d) ? ' class="on"' : '';
     var tds = DATA.hours.map(function(_, j){
       var v = a[d * DATA.nh + j] / 10;
       var ratio = maxv ? v / maxv : 0;
@@ -525,15 +572,87 @@ menu.addEventListener('click', function(e){
 });
 document.addEventListener('click', function(){ menu.classList.remove('show'); });
 
-document.getElementById('fdate').addEventListener('change', function(e){ state.date = e.target.value; renderAll(); });
+var calYm = {y: +DATA.days[DATA.days.length - 1].slice(0,4), m: +DATA.days[DATA.days.length - 1].slice(5,7)};
+var drmsgT = null;
+function idxOf(ymd){ for (var i = 0; i < DATA.days.length; i++) if (DATA.days[i] === ymd) return i; return -1; }
+function selTxt(){
+  if (state.d1 === null) return state.d0 === null ? '点击选择起始日' : '已选 ' + DATA.days[state.d0] + '，再点一个日期作为结束（最多 14 天）';
+  return '已选 ' + DATA.days[state.d0].slice(5) + ' ~ ' + DATA.days[state.d1].slice(5) + '（' + (state.d1 - state.d0 + 1) + ' 天）';
+}
+function drMsg(t, err){
+  var el = document.getElementById('drmsg');
+  el.textContent = t;
+  el.className = err ? 'err' : '';
+  if (err) { clearTimeout(drmsgT); drmsgT = setTimeout(function(){ drMsg(selTxt()); }, 2400); }
+}
+function renderCal(){
+  document.getElementById('drlabel').textContent = calYm.y + ' 年 ' + calYm.m + ' 月';
+  var y = calYm.y, m = calYm.m;
+  var lead = (new Date(y + '-' + pad(m) + '-01T00:00:00').getDay() + 6) % 7;
+  var dim = new Date(y, m, 0).getDate();
+  var html = '';
+  for (var i = 0; i < lead; i++) html += '<button class="off" tabindex="-1"></button>';
+  for (var d = 1; d <= dim; d++) {
+    var ymd = y + '-' + pad(m) + '-' + pad(d);
+    var inr = ymd >= DATA.days[0] && ymd <= DATA.days[DATA.days.length - 1] && idxOf(ymd) >= 0;
+    var idx = inr ? idxOf(ymd) : -1;
+    var cls = 'd';
+    if (!inr) cls = 'off';
+    else if (inSel(idx)) cls = 'in';
+    if (inr && idx === state.d0) cls += ' a';
+    if (state.d1 !== null && inr && idx === state.d1) cls += ' b';
+    if (inr && ymd === DATA.today) cls += ' today';
+    html += '<button class="' + cls + '" data-i="' + idx + '" title="' + ymd + ' ' + WD[new Date(ymd + 'T00:00:00').getDay()] + '"><span>' + d + '</span><span class="dw">' + WD[new Date(ymd + 'T00:00:00').getDay()].slice(1) + '</span></button>';
+  }
+  document.getElementById('dgg').innerHTML = html;
+}
+function updateDrBtn(){
+  document.getElementById('drbtxt').textContent = state.d1 === null ?
+    DATA.days[state.d0].slice(5) + '（单日）' : DATA.days[state.d0].slice(5) + ' ~ ' + DATA.days[state.d1].slice(5);
+}
+document.getElementById('drbtn').addEventListener('click', function(){
+  var cal = document.getElementById('drcal');
+  cal.classList.toggle('show');
+  if (cal.classList.contains('show')) {
+    var ref = state.d1 !== null ? state.d1 : (state.d0 !== null ? state.d0 : DATA.days.length - 1);
+    var rd = DATA.days[ref];
+    calYm.y = +rd.slice(0,4); calYm.m = +rd.slice(5,7);
+    renderCal();
+    drMsg(selTxt());
+  }
+});
+document.getElementById('drclose').addEventListener('click', function(){ document.getElementById('drcal').classList.remove('show'); });
+document.getElementById('drprev').addEventListener('click', function(){ calYm.m--; if (calYm.m < 1) { calYm.m = 12; calYm.y--; } renderCal(); });
+document.getElementById('drnext').addEventListener('click', function(){ calYm.m++; if (calYm.m > 12) { calYm.m = 1; calYm.y++; } renderCal(); });
+document.getElementById('dgg').addEventListener('click', function(e){
+  var b = e.target.closest('button');
+  if (!b || b.classList.contains('off') || b.dataset.i === undefined) return;
+  var i = +b.dataset.i;
+  if (state.d1 !== null) { state.d0 = i; state.d1 = null; }
+  else if (state.d0 === null) { state.d0 = i; }
+  else {
+    var a = Math.min(state.d0, i), bb = Math.max(state.d0, i);
+    if (bb - a + 1 > 14) { state.d0 = a; state.d1 = null; renderCal(); drMsg('最多选择连续 14 天', true); return; }
+    state.d0 = a; state.d1 = bb;
+  }
+  renderCal();
+  drMsg(selTxt());
+  updateDrBtn();
+  renderAll();
+});
+document.addEventListener('click', function(e){
+  var cal = document.getElementById('drcal');
+  if (cal.classList.contains('show') && !document.getElementById('dr').contains(e.target)) cal.classList.remove('show');
+});
 document.getElementById('fhour').addEventListener('change', function(e){ state.hour = e.target.value; renderAll(); });
 document.getElementById('fq').addEventListener('input', function(e){ state.q = e.target.value.trim(); renderAll(); });
 document.getElementById('fclear').addEventListener('click', function(){ state.job = null; renderAll(); });
 document.getElementById('freset').addEventListener('click', function(){
-  state = {date:'all', hour:'all', pools:DATA.order.slice(), q:'', job:null};
-  document.getElementById('fdate').value = 'all';
+  state = {d0: Math.max(0, DATA.days.length - 14), d1: DATA.days.length - 1, hour:'all', pools:DATA.order.slice(), q:'', job:null};
   document.getElementById('fhour').value = 'all';
   document.getElementById('fq').value = '';
+  updateDrBtn();
+  drMsg(selTxt());
   syncBoxes();
   renderAll();
 });
@@ -556,29 +675,18 @@ document.addEventListener('click', function(e){
 });
 
 syncBoxes();
+updateDrBtn();
 renderAll();
 </script>
 </body></html>
 """
 
-WD_CN = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
 _ref = pools[order[0]]["av"]
 partial = [i for i, d in enumerate(DJ["days"]) if d == TODAY]
 gaps = [i for i, d in enumerate(DJ["days"])
         if d != TODAY and any(x == 0 for x in _ref[i * NH:(i + 1) * NH])]
 
 
-def _flag(i):
-    if i in partial:
-        return "（进行中）"
-    if i in gaps:
-        return "（采样不全）"
-    return ""
-
-
-dateopts = "".join(
-    '<option value="%d">%s %s%s</option>' % (i, d, WD_CN[datetime.strptime(d, "%Y-%m-%d").weekday()], _flag(i))
-    for i, d in enumerate(DJ["days"]))
 hourop = "".join('<option value="%d">%02d:00–%02d:00</option>' % (j, h, h + 1) for j, h in enumerate(DJ["hours"]))
 poolchk = "".join('<label data-p="%s"><input type="checkbox" value="%s">%s</label>' % (p, p, p) for p in order)
 
@@ -595,7 +703,6 @@ doc = (doc.replace("__NOW__", nowtxt)
           .replace("__ND__", str(ND))
           .replace("__NB__", str(NB))
           .replace("__PARTIALNOTE__", pnote)
-          .replace("__DATEOPTS__", dateopts)
           .replace("__HOUROPTS__", hourop)
           .replace("__POOLCHK__", poolchk)
           .replace("__SHOWN__", str(len(jobs)))
