@@ -123,10 +123,10 @@ td.ip{font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
 td.cards,td.n,td.d,td.tot,td.cap,td.avg{font-variant-numeric:tabular-nums}
 td.tot{font-weight:600}
 td.cap,td.avg{color:var(--ink2)}
-td.d{text-align:right;line-height:1.32;padding-top:5px;padding-bottom:5px}
+td.d{text-align:right;line-height:1.32;padding:5px 4px}
 td.d b{font-weight:600;font-size:12.5px}
 td.d .ch{color:#a2a9b4;font-size:10.5px}
-th.d{text-align:right}
+th.d{text-align:right;padding-left:4px;padding-right:4px;font-size:11px}
 .wd{color:#a2a9b4;font-weight:400;font-size:10.5px}
 td.d.on{background:#eef6ff}
 td.d.on b{color:#0b4fb3}
@@ -152,7 +152,8 @@ section.pool{background:var(--card);border:1px solid var(--line);border-radius:1
 .pkpi div{text-align:right}
 .pkpi b{display:block;font-size:15px;font-variant-numeric:tabular-nums}
 .pkpi span{font-size:11px;color:var(--ink3)}
-.tw{overflow:auto}
+.tw{overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-ms-overflow-style:none}
+.tw::-webkit-scrollbar{height:0;width:0}
 .notes{margin-top:18px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 18px;color:var(--ink2);font-size:12.5px}
 .notes ol{margin:8px 0 0;padding-left:20px}.notes li{margin:4px 0}
 .empty{padding:28px;text-align:center;color:var(--ink3);font-size:13px}
@@ -385,14 +386,14 @@ function renderHourChart(){
 }
 
 function renderPoolTable(){
-  var rows = poolRows(), maxDay = 0;
-  rows.forEach(function(r){ r.dayUsed.forEach(function(v){ if (v > maxDay) maxDay = v; }); });
+  var rows = poolRows(), didx = dayIdxs(), maxDay = 0;
+  rows.forEach(function(r){ didx.forEach(function(i){ var v = r.dayUsed[i]; if (v > maxDay) maxDay = v; }); });
   var html = '';
   rows.forEach(function(r){
-    var spark = '<span class="spark">' + r.dayUsed.map(function(v, i){
+    var spark = '<span class="spark">' + didx.map(function(i){
+      var v = r.dayUsed[i];
       var h = maxDay ? Math.max(2, Math.round(v/maxDay*20)) : 2;
-      var on = inSel(i) ? ' class="on"' : '';
-      return '<i style="height:' + h + 'px"' + on + ' title="' + DATA.days[i] + ' · ' + (state.hour==='all'?'全天':hourLabel(+state.hour)) + ': ' + v.toFixed(1) + ' 卡时"></i>';
+      return '<i style="height:' + h + 'px" class="on" title="' + DATA.days[i] + ' · ' + (state.hour==='all'?'全天':hourLabel(+state.hour)) + ': ' + v.toFixed(1) + ' 卡时"></i>';
     }).join('') + '</span>';
     html += '<tr><td class="pool" style="color:' + poolColor(r.pool) + '">' + r.pool + '</td><td class="n">' + r.n + '</td><td class="cards">' + r.cards + '</td>' +
       '<td class="tot">' + fmt(r.used) + '</td><td class="cap">' + Math.round(r.cap) + '</td>' +
@@ -403,10 +404,11 @@ function renderPoolTable(){
 
 function renderSections(){
   var out = '';
-  var dhead = DATA.days.map(function(d, i){
+  var didx = dayIdxs();
+  var dhead = didx.map(function(i){
+    var d = DATA.days[i];
     var wd = WD[new Date(d + 'T00:00:00').getDay()];
-    var on = inSel(i) ? ' on' : '';
-    return '<th class="d' + on + '">' + d.slice(5) + '<br><span class="wd">' + wd + '</span></th>';
+    return '<th class="d">' + d.slice(5) + '<br><span class="wd">' + wd + '</span></th>';
   }).join('');
 
   DATA.order.forEach(function(p){
@@ -434,13 +436,13 @@ function renderSections(){
     var cards = 0, used = 0;
     ms.forEach(function(m){ cards += m.cards; used += m.used; });
     var putil = (cards && e) ? used/(cards*e)*100 : 0;
-    var dsN = dayIdxs().length;
+    var dsN = didx.length;
     var body = ms.map(function(m){
-      var cells = m.pd.map(function(v, i){
-        var on = inSel(i) ? ' on' : '';
+      var cells = didx.map(function(i){
+        var v = m.pd[i];
         var de = dayEff(p, i);
         var u = (m.cards && de) ? v/(m.cards*de)*100 : 0;
-        return '<td class="d' + on + '"><b class="' + ucls(u) + '">' + u.toFixed(1) + '%</b><br><span class="ch">' + fmt(v) + '</span></td>';
+        return '<td class="d"><b class="' + ucls(u) + '">' + u.toFixed(1) + '%</b><br><span class="ch">' + fmt(v) + '</span></td>';
       }).join('');
       var strip = '<span class="hstrip">' + m.ph.map(function(v, j){
         var dh = 0, ds = dayIdxs();
@@ -469,7 +471,7 @@ function renderSections(){
       '<th class="s cards" data-k="cards">卡数<span class="arw">▲▼</span></th>' + dhead +
       '<th class="s tot" data-k="used">卡时<span class="arw">▲▼</span></th><th class="cap">可用卡时</th>' +
       '<th class="s" data-k="util">利用率<span class="arw">▲▼</span></th><th class="avg">平均占用卡</th><th>时段趋势</th></tr></thead>' +
-      '<tbody>' + (body || '<tr><td colspan="' + (DATA.days.length + 8) + '" class="empty">无匹配机器</td></tr>') + '</tbody></table></div></section>';
+      '<tbody>' + (body || '<tr><td colspan="' + (didx.length + 7) + '" class="empty">无匹配机器</td></tr>') + '</tbody></table></div></section>';
   });
   document.getElementById('sections').innerHTML = out || '<div class="card"><div class="empty">无匹配资源池</div></div>';
 }
