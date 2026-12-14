@@ -2,8 +2,12 @@
 
 构建端只用 Python 标准库实现加密；浏览器端用 WebCrypto 做对应解密，
 解密脚本由 protect_html() 注入页面。
+
+明文在加密前先做 gzip 压缩：数据是大量数字与重复结构，压缩率约 4:1，
+可显著减小页面体积（密文是随机字节，HTTP 层基本压不动）。
 """
 import base64
+import gzip
 import hashlib
 import hmac
 import json
@@ -119,11 +123,14 @@ def _ctr_xor(data, key, counter16):
     return bytes(out)
 
 
-def encrypt_bytes(plaintext, password, iterations=200_000):
+def encrypt_bytes(plaintext, password, iterations=200_000, compress=True):
     salt = os.urandom(16)
     counter = os.urandom(16)
     dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations, 64)
     enc_key, mac_key = dk[:32], dk[32:]
+    if compress:
+        # mtime=0 保证同输入产出一致（不写入时间戳）
+        plaintext = gzip.compress(plaintext, 9, mtime=0)
     ct = _ctr_xor(plaintext, enc_key, counter)
     tag = hmac.new(mac_key, ct, hashlib.sha256).digest()
     return {
@@ -131,6 +138,7 @@ def encrypt_bytes(plaintext, password, iterations=200_000):
         "alg": "AES-256-CTR+HMAC-SHA256",
         "kdf": "PBKDF2-SHA256",
         "iter": iterations,
+        "zip": "gzip" if compress else "",
         "salt": salt.hex(),
         "ctr": counter.hex(),
         "tag": tag.hex(),
@@ -234,8 +242,13 @@ LOCK_HTML = """
         }).then(function(aesK){
           return crypto.subtle.decrypt({name:'AES-CTR',counter:hexu(enc.ctr),length:128},aesK,ct);
         }).then(function(pt){
-          window.__DATA__=JSON.parse(new TextDecoder().decode(pt));
-          runApp();
+          var text = enc.zip==='gzip'
+            ? new Response(new Blob([pt]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
+            : Promise.resolve(new TextDecoder().decode(pt));
+          return text.then(function(t){
+            window.__DATA__=JSON.parse(t);
+            runApp();
+          });
         });
       });
     });

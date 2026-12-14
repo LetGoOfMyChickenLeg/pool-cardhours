@@ -166,7 +166,10 @@ MAIN_LOCK = """
         }).then(function(aesK){
           return crypto.subtle.decrypt({name:'AES-CTR',counter:hexu(enc.ctr),length:128},aesK,ct);
         }).then(function(pt){
-          runApp(new TextDecoder().decode(pt));
+          var text = enc.zip==='gzip'
+            ? new Response(new Blob([pt]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
+            : Promise.resolve(new TextDecoder().decode(pt));
+          return text.then(runApp);
         });
       });
     });
