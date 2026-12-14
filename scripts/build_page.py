@@ -229,7 +229,7 @@ def main():
     (config.BASE_DIR / "_jobs_pool_13d.json").write_text(
         json.dumps(job_data, **payload_opts), encoding="utf-8")
 
-    for script in ("_tmp_gen11.py", "_tmp_gen12.py"):
+    for script in ("_tmp_gen11.py", "_tmp_gen13.py"):
         subprocess.run([sys.executable, str(config.BASE_DIR / script)],
                        cwd=str(config.BASE_DIR), check=True)
 

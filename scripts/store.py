@@ -103,11 +103,20 @@ def save_pool_day(day, pools):
                   {"day": day, "hours": config.HOURS, "pools": safe})
 
 
-def save_job_day(day, jobs, pod_total):
+def save_job_day(day, jobs, pod_total, queue=None, rejected=None, qsec=None, machines=None):
+    """写入单日 Job 数据；queue/rejected/qsec 为 池 -> 稀疏小时计数，machines 为 [池, 主机, 排队, 被拒] 列表。"""
     ensure()
-    _atomic_write(JOB_DIR / (day + ".json"),
-                  {"day": day, "hours": config.HOURS, "jobs": jobs,
-                   "pod_total": round(pod_total, 1)})
+    obj = {"day": day, "hours": config.HOURS, "jobs": jobs,
+           "pod_total": round(pod_total, 1)}
+    if queue:
+        obj["queue"] = queue
+    if rejected:
+        obj["rejected"] = rejected
+    if qsec:
+        obj["qsec"] = qsec
+    if machines:
+        obj["machines"] = machines
+    _atomic_write(JOB_DIR / (day + ".json"), obj)
 
 
 def meta():
@@ -187,10 +196,33 @@ def load_merged(limit_days=None):
 
     job_map = {}
     pod_total = 0.0
+    q_map, r_map, s_map = {}, {}, {}
+    m_map = {}
     for di, day in enumerate(days):
         obj = json.loads((JOB_DIR / (day + ".json")).read_text(encoding="utf-8"))
         pod_total += float(obj.get("pod_total") or 0)
         off = di * NH
+        for pname, sp in (obj.get("queue") or {}).items():
+            dst = q_map.setdefault(pname, [0] * nb)
+            for t in range(0, len(sp) - 1, 2):
+                dst[off + sp[t]] += sp[t + 1]
+        for pname, sp in (obj.get("rejected") or {}).items():
+            dst = r_map.setdefault(pname, [0] * nb)
+            for t in range(0, len(sp) - 1, 2):
+                dst[off + sp[t]] += sp[t + 1]
+        for pname, sp in (obj.get("qsec") or {}).items():
+            dst = s_map.setdefault(pname, [0] * nb)
+            for t in range(0, len(sp) - 1, 2):
+                dst[off + sp[t]] += sp[t + 1]
+        for row in obj.get("machines") or []:
+            if len(row) < 4:
+                continue
+            key = (di, row[0], row[1])
+            mm = m_map.get(key)
+            if mm is None:
+                mm = m_map[key] = [0, 0]
+            mm[0] += int(row[2] or 0)
+            mm[1] += int(row[3] or 0)
         for j in obj.get("jobs", []):
             rec = job_map.setdefault(j["j"], {"j": j["j"], "repo": j.get("repo", "unknown"),
                                                "p": {}, "pods": 0, "pd": [0] * nb})
@@ -247,5 +279,10 @@ def load_merged(limit_days=None):
     rows.sort(key=lambda x: -x["total"])
 
     pool_data = {"days": days, "hours": config.HOURS, "pools": pools_out}
-    job_data = {"days": days, "hours": config.HOURS, "jobs": rows, "pod_total": round(pod_total, 1)}
+    job_data = {"days": days, "hours": config.HOURS, "jobs": rows, "pod_total": round(pod_total, 1),
+                "queue": {pn: _sparse(a) for pn, a in q_map.items()},
+                "rejected": {pn: _sparse(a) for pn, a in r_map.items()},
+                "qsec": {pn: _sparse(a) for pn, a in s_map.items()},
+                "mach": sorted([[k[0], k[1], k[2], v[0], v[1]] for k, v in m_map.items()],
+                               key=lambda x: -(x[3] + x[4]))[:600]}
     return pool_data, job_data
