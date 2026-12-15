@@ -25,3 +25,4 @@ MAX_JOBS = int(os.environ.get("PH_MAX_JOBS", "5000"))
 HTML_POOL = "pool_cardhours_hourly.html"
 HTML_JOB = "pool_jobs_by_pool_day.html"
 HTML_MAIN = "pool_cardhours.html"
+JOB_ENC_FILE = "pool_jobs_enc.json"

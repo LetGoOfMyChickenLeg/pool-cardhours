@@ -204,8 +204,16 @@ LOCK_HTML = """
   var enc;
   try{
     enc=JSON.parse(document.getElementById('pa-enc').textContent);
+    if(!enc||!enc.data||!enc.salt||!enc.tag||!enc.ctr)throw new Error('truncated');
   }catch(e){
-    fatal('页面加载失败');
+    var n=+(sessionStorage.getItem('paReload')||0);
+    if(n<2){
+      sessionStorage.setItem('paReload',String(n+1));
+      fatal('网络中断，页面未完整加载，正在自动重试…');
+      setTimeout(function(){location.reload();},1200);
+    }else{
+      fatal('页面加载失败，请检查网络后刷新重试');
+    }
     return;
   }
   var lock=document.getElementById('pa-lock');

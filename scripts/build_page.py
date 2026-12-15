@@ -53,8 +53,9 @@ var tabs=document.querySelectorAll('.tab'),
 function load(i){
   var f=fs[i];
   if(loaded[i])return;
-  if(window.__SRC__){loaded[i]=true;f.srcdoc=window.__SRC__[i];}
+  if(window.__SRC__&&window.__SRC__[i]){loaded[i]=true;f.srcdoc=window.__SRC__[i];}
   else if(f.dataset.src){loaded[i]=true;f.src=f.dataset.src;}
+  else if(window.__lazy){window.__lazy(i);}
 }
 window.__load=load;
 tabs.forEach(function(t){t.onclick=function(){
@@ -107,45 +108,99 @@ MAIN_LOCK = """
   background:#fef2f2;color:#991b1b;border:1px solid #fecaca;border-radius:10px;
   padding:12px 16px;font-size:13px}
 </style>
+<script>
+(function(){
+  // 启动看门狗：若下面的解锁脚本没能执行（响应被网络截断），自动重试
+  function banner(t){
+    var b=document.getElementById('pa-boot');
+    if(!b){b=document.createElement('div');b.id='pa-boot';
+      b.style.cssText='position:fixed;left:14px;right:14px;bottom:14px;z-index:99999;max-width:680px;margin:0 auto;background:#fef2f2;color:#991b1b;border:1px solid #fecaca;border-radius:10px;padding:12px 16px;font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;box-shadow:0 8px 24px -12px rgba(0,0,0,.45);text-align:center';
+      document.body.appendChild(b);}
+    b.textContent=t;
+  }
+  function retry(){
+    if(window.__paBoot)return;
+    var n=+(sessionStorage.getItem('paReload')||0);
+    if(n<2){
+      sessionStorage.setItem('paReload',String(n+1));
+      banner('网络中断，页面未完整加载，正在自动重试…');
+      setTimeout(function(){location.reload();},1200);
+    }else{
+      banner('页面加载失败，请检查网络后刷新重试');
+    }
+  }
+  function check(){if(!window.__paBoot)retry();}
+  setTimeout(check,2500);
+  window.addEventListener('load',function(){setTimeout(check,200);});
+})();
+</script>
 <script id="pa-enc" type="application/json">__ENC__</script>
 <script>
 (function(){
+  window.__paBoot=true;
   function fatal(text){
     var b=document.getElementById('pa-fatal');
     if(!b){
       b=document.createElement('div');b.id='pa-fatal';
-      b.style.cssText='position:fixed;left:14px;right:14px;bottom:14px;z-index:99999;max-width:680px;margin:0 auto;background:#fef2f2;color:#991b1b;border:1px solid #fecaca;border-radius:10px;padding:12px 16px;font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;box-shadow:0 8px 24px -12px rgba(0,0,0,.45)';
+      b.style.cssText='position:fixed;left:14px;right:14px;bottom:14px;z-index:99999;max-width:680px;margin:0 auto;background:#fef2f2;color:#991b1b;border:1px solid #fecaca;border-radius:10px;padding:12px 16px;font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;box-shadow:0 8px 24px -12px rgba(0,0,0,.45);text-align:center';
       document.body.appendChild(b);
     }
     b.textContent=text||'加载失败，请稍后重试';
   }
   window.addEventListener('error',function(ev){
-    fatal('页面加载失败');
+    fatal('页面加载异常');
   });
   var enc;
   try{
     enc=JSON.parse(document.getElementById('pa-enc').textContent);
+    if(!enc||!enc.data||!enc.salt||!enc.tag||!enc.ctr)throw new Error('truncated');
   }catch(e){
-    fatal('页面加载失败');
+    var n=+(sessionStorage.getItem('paReload')||0);
+    if(n<2){
+      sessionStorage.setItem('paReload',String(n+1));
+      fatal('网络中断，页面未完整加载，正在自动重试…');
+      setTimeout(function(){location.reload();},1200);
+    }else{
+      fatal('页面加载失败，请检查网络后刷新重试');
+    }
     return;
   }
   var lock=document.getElementById('pa-lock');
   var form=document.getElementById('pa-form');
   var input=document.getElementById('pa-pw');
   var msg=document.getElementById('pa-msg');
-  var done=false, busy=false;
+  var done=false, busy=false, _pw='';
+  var JOB_ENC_URL=__JOB_ENC_URL__;
+  var JOB_LOAD_HTML='<!DOCTYPE html><html><head><meta charset="utf-8"><style>html,body{height:100%;margin:0;background:#f8fafc;display:flex;align-items:center;justify-content:center;font:14px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:#475569}</style></head><body><div>正在加载 Job 卡时数据…</div></body></html>';
+  var JOB_ERR_HTML='<!DOCTYPE html><html><head><meta charset="utf-8"><style>html,body{height:100%;margin:0;background:#f8fafc;display:flex;align-items:center;justify-content:center;font:14px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:#991b1b;text-align:center}</style></head><body><div>Job 数据加载失败（网络中断）<br><button onclick="parent.__lazy(1)" style="margin-top:10px;border:0;border-radius:6px;background:#2563eb;color:#fff;padding:6px 16px;cursor:pointer">重试</button></div></body></html>';
   function b64u(s){var b=atob(s),u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u;}
   function hexu(s){var u=new Uint8Array(s.length/2);for(var i=0;i<u.length;i++)u[i]=parseInt(s.substr(i*2,2),16);return u;}
   function eq(a,b){if(a.length!==b.length)return false;var d=0;for(var i=0;i<a.length;i++)d|=a[i]^b[i];return d===0;}
+  function decryptBlob(blob,p){
+    return crypto.subtle.importKey('raw',new TextEncoder().encode(p),'PBKDF2',false,['deriveBits']).then(function(km){
+      return crypto.subtle.deriveBits({name:'PBKDF2',salt:hexu(blob.salt),iterations:blob.iter,hash:'SHA-256'},km,512);
+    }).then(function(bits){
+      var ek=new Uint8Array(bits,0,32),mk=new Uint8Array(bits,32,32);
+      var ct=b64u(blob.data);
+      return crypto.subtle.importKey('raw',mk,{name:'HMAC',hash:'SHA-256'},false,['sign']).then(function(macK){
+        return crypto.subtle.sign('HMAC',macK,ct).then(function(sig){
+          if(!eq(new Uint8Array(sig),hexu(blob.tag)))throw new Error('bad');
+          return crypto.subtle.importKey('raw',ek,'AES-CTR',false,['decrypt']);
+        }).then(function(aesK){
+          return crypto.subtle.decrypt({name:'AES-CTR',counter:hexu(blob.ctr),length:128},aesK,ct);
+        }).then(function(pt){
+          return blob.zip==='gzip'
+            ? new Response(new Blob([pt]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
+            : Promise.resolve(new TextDecoder().decode(pt));
+        });
+      });
+    });
+  }
   function runApp(text){
     if(done)return;done=true;
     try{
       var d=JSON.parse(text);
-      var htmls=[
-        TPL_POOL.replace('window.__DATA__',function(){return d.p;}),
-        TPL_JOB.replace('window.__DATA__',function(){return d.j;})
-      ];
-      window.__SRC__=htmls;
+      window.__SRC__=[TPL_POOL.replace('window.__DATA__',function(){return d.p;}),null];
       lock.parentNode.removeChild(lock);
       if(window.__load)window.__load(0);
     }catch(e){
@@ -153,29 +208,36 @@ MAIN_LOCK = """
       if(window.console&&console.error)console.error(e);
     }
   }
-  function unlock(p){
-    return crypto.subtle.importKey('raw',new TextEncoder().encode(p),'PBKDF2',false,['deriveBits']).then(function(km){
-      return crypto.subtle.deriveBits({name:'PBKDF2',salt:hexu(enc.salt),iterations:enc.iter,hash:'SHA-256'},km,512);
-    }).then(function(bits){
-      var ek=new Uint8Array(bits,0,32),mk=new Uint8Array(bits,32,32);
-      var ct=b64u(enc.data);
-      return crypto.subtle.importKey('raw',mk,{name:'HMAC',hash:'SHA-256'},false,['sign']).then(function(macK){
-        return crypto.subtle.sign('HMAC',macK,ct).then(function(sig){
-          if(!eq(new Uint8Array(sig),hexu(enc.tag)))throw new Error('bad');
-          return crypto.subtle.importKey('raw',ek,'AES-CTR',false,['decrypt']);
-        }).then(function(aesK){
-          return crypto.subtle.decrypt({name:'AES-CTR',counter:hexu(enc.ctr),length:128},aesK,ct);
-        }).then(function(pt){
-          var text = enc.zip==='gzip'
-            ? new Response(new Blob([pt]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
-            : Promise.resolve(new TextDecoder().decode(pt));
-          return text.then(runApp);
-        });
+  function fetchJob(attempt){
+    var f=document.getElementById('f1');
+    if(f)f.srcdoc=JOB_LOAD_HTML;
+    fetch(JOB_ENC_URL+'?t='+Date.now(),{cache:'no-store'}).then(function(r){
+      if(!r.ok)throw new Error('HTTP '+r.status);
+      return r.json();
+    }).then(function(blob){
+      return decryptBlob(blob,_pw).then(function(text){
+        var d=JSON.parse(text);
+        window.__SRC__[1]=TPL_JOB.replace('window.__DATA__',function(){return d.j;});
+        jobBusy=false;
+        if(window.__load)window.__load(1);
       });
+    }).catch(function(e){
+      if(window.console&&console.error)console.error(e);
+      if(attempt<3){
+        setTimeout(function(){fetchJob(attempt+1);},1500);
+      }else{
+        jobBusy=false;
+        var ff=document.getElementById('f1');
+        if(ff)ff.srcdoc=JOB_ERR_HTML;
+      }
     });
   }
+  var jobBusy=false;
+  window.__lazy=function(i){
+    if(i===1&&!jobBusy){jobBusy=true;fetchJob(0);}
+  };
   function tryUnlock(p){
-    return unlock(p).catch(function(e){
+    return decryptBlob(enc,p).then(runApp).catch(function(e){
       msg.textContent='密码不正确';
       msg.className='err';input.select();throw e;
     });
@@ -185,6 +247,7 @@ MAIN_LOCK = """
     if(typeof TextEncoder==='undefined'||typeof TextDecoder==='undefined'){msg.textContent='暂时无法验证，请稍后重试';msg.className='err';return;}
     if(busy)return;
     busy=true;msg.textContent='验证中…';msg.className='';
+    _pw=input.value;
     var timer=setTimeout(function(){
       if(msg.textContent==='验证中…'){msg.textContent='验证中，请稍候…';msg.className='err';}
     },20000);
@@ -241,17 +304,27 @@ def main():
     if config.PAGE_PASSWORD:
         pool_tpl, pool_json = crypt_util.extract_payload(pool_html)
         job_tpl, job_json = crypt_util.extract_payload(job_html)
-        bundle = json.dumps({"p": pool_json, "j": job_json},
+        # 池数据加密进主页；Job 数据独立成密文文件，登录后按需加载（主页瘦身约 4 倍）
+        bundle = json.dumps({"p": pool_json},
                             ensure_ascii=False, separators=(",", ":"))
         blob = crypt_util.encrypt_bytes(bundle.encode("utf-8"), config.PAGE_PASSWORD)
+        job_bundle = json.dumps({"j": job_json},
+                                ensure_ascii=False, separators=(",", ":"))
+        job_blob = crypt_util.encrypt_bytes(
+            job_bundle.encode("utf-8"), config.PAGE_PASSWORD)
         for path, raw in ((pool_path, pool_html), (job_path, job_html)):
             path.write_text(crypt_util.protect_html(raw, config.PAGE_PASSWORD), encoding="utf-8")
         tpl_script = '<script>var TPL_POOL=%s,TPL_JOB=%s;</script>\n' % (
             _js_string(pool_tpl), _js_string(job_tpl))
         lock = tpl_script + MAIN_LOCK.replace(
+            "__JOB_ENC_URL__", json.dumps(config.JOB_ENC_FILE)).replace(
             "__ENC__", json.dumps(blob, ensure_ascii=False, separators=(",", ":")))
         f0src, f1src = "", ""
-        print("已加密两个子页面的数据（AES-256-CTR），主页面统一解锁")
+        job_enc_path = config.OUT_DIR / config.JOB_ENC_FILE
+        job_enc_path.write_text(
+            json.dumps(job_blob, ensure_ascii=False, separators=(",", ":")),
+            encoding="utf-8")
+        print("已加密池数据进主页，Job 数据独立密文 -> %s" % job_enc_path)
     else:
         lock = ""
         f0src, f1src = ' src="%s?embed=1"' % config.HTML_POOL, ' data-src="%s?embed=1"' % config.HTML_JOB

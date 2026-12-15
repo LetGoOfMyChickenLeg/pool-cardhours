@@ -83,7 +83,7 @@ jobs:
       - name: Stage site
         run: |
           mkdir -p _site
-          cp index.html pool_cardhours_hourly.html pool_jobs_by_pool_day.html .nojekyll _site/
+          cp index.html pool_cardhours_hourly.html pool_jobs_by_pool_day.html pool_jobs_enc.json .nojekyll _site/
 
       - uses: actions/configure-pages@v5
 
