@@ -211,7 +211,7 @@ MAIN_LOCK = """
   function fetchJob(attempt){
     var f=document.getElementById('f1');
     if(f)f.srcdoc=JOB_LOAD_HTML;
-    fetch(JOB_ENC_URL+'?t='+Date.now(),{cache:'no-store'}).then(function(r){
+    fetch(JOB_ENC_URL).then(function(r){
       if(!r.ok)throw new Error('HTTP '+r.status);
       return r.json();
     }).then(function(blob){
@@ -316,8 +316,9 @@ def main():
             path.write_text(crypt_util.protect_html(raw, config.PAGE_PASSWORD), encoding="utf-8")
         tpl_script = '<script>var TPL_POOL=%s,TPL_JOB=%s;</script>\n' % (
             _js_string(pool_tpl), _js_string(job_tpl))
+        job_enc_url = config.JOB_ENC_FILE + "?v=" + days[-1]
         lock = tpl_script + MAIN_LOCK.replace(
-            "__JOB_ENC_URL__", json.dumps(config.JOB_ENC_FILE)).replace(
+            "__JOB_ENC_URL__", json.dumps(job_enc_url)).replace(
             "__ENC__", json.dumps(blob, ensure_ascii=False, separators=(",", ":")))
         f0src, f1src = "", ""
         job_enc_path = config.OUT_DIR / config.JOB_ENC_FILE
